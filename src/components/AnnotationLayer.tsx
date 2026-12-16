@@ -1,14 +1,11 @@
 import { useId, type CSSProperties } from 'react';
 import type { Annotation } from '../types';
-import { clamp, edgePointToward } from '../utils/geometry';
+import { edgePointToward } from '../utils/geometry';
 
 /** 屏幕的逻辑尺寸。SVG viewBox 用它，百分比坐标乘以这两个系数即得 viewBox 坐标 */
 const UNIT_X = 3.4;
 const UNIT_Y = 6.9;
 const BOUNCE = 10;
-/** 气泡最多占屏幕宽度的 84%，中心点限制在 45%–55% 之间就不会溢出屏幕 */
-const BUBBLE_CENTER_MIN = 45;
-const BUBBLE_CENTER_MAX = 55;
 
 function GuideArrow({ annotation, markerId }: { annotation: Annotation; markerId: string }) {
   const { tail } = annotation;
@@ -59,15 +56,16 @@ function GuideBox({ annotation }: { annotation: Annotation }) {
 function GuideBubble({ annotation }: { annotation: Annotation }) {
   const { tail } = annotation;
   const fromAbove = tail.y <= annotation.y + annotation.h / 2;
+  // 定位交给外层：弹入动画的最后一帧会覆盖 transform，不能和 translate 写在同一个元素上
   const style: CSSProperties = fromAbove
-    ? { left: `${clamp(tail.x, BUBBLE_CENTER_MIN, BUBBLE_CENTER_MAX)}%`, top: `${Math.max(tail.y - 1.5, 17)}%`, transform: 'translate(-50%, -100%)' }
-    : { left: `${clamp(tail.x, BUBBLE_CENTER_MIN, BUBBLE_CENTER_MAX)}%`, top: `${Math.min(tail.y + 1.5, 83)}%`, transform: 'translate(-50%, 0)' };
+    ? { bottom: `${Math.min(100 - (tail.y - 1.5), 83)}%` }
+    : { top: `${Math.min(tail.y + 1.5, 83)}%` };
   return (
-    <div
-      className="animate-pop-in absolute max-w-[84%] rounded-2xl bg-guide px-4 py-3 text-[20px] font-bold leading-snug text-white shadow-xl"
-      style={style}
-    >
-      {annotation.message}
+    <div className="absolute inset-x-0 flex justify-center" style={style}>
+      <div className="animate-pop-in max-w-[286px] rounded-2xl bg-guide px-4 py-3 text-[20px] font-bold leading-snug text-white shadow-xl">
+        {annotation.source === 'ai' && <span className="mb-1 block text-[14px] font-bold opacity-90">AI 助手</span>}
+        {annotation.message}
+      </div>
     </div>
   );
 }

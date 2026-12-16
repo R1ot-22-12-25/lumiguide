@@ -1,9 +1,10 @@
-import { useRef, type ChangeEvent } from 'react';
-import { Columns2, ImagePlus, Lightbulb, Smartphone, Tablet } from 'lucide-react';
+import { useRef, useState, type ChangeEvent } from 'react';
+import { Columns2, ImagePlus, Lightbulb, Settings, Smartphone, Tablet } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { SCENARIOS } from '../data/scenarios';
 import { useGuide } from '../store/useGuideStore';
 import type { ViewMode } from '../types';
+import { AiSettingsDrawer } from './AiSettingsDrawer';
 
 const VIEW_MODES: { id: ViewMode; label: string; icon: LucideIcon }[] = [
   { id: 'dual', label: '双机对比', icon: Columns2 },
@@ -14,6 +15,7 @@ const VIEW_MODES: { id: ViewMode; label: string; icon: LucideIcon }[] = [
 export function TopBar() {
   const { state, setViewMode, selectScene, setParentScreen, uploadScreenshot } = useGuide();
   const fileRef = useRef<HTMLInputElement>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const inScenario = state.parentScreen === 'scenario';
 
   const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
@@ -33,7 +35,7 @@ export function TopBar() {
     }`;
 
   return (
-    <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-orange-200/70 bg-white/80 px-4 py-2.5 backdrop-blur sm:px-5 sm:py-3">
+    <header className="relative flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-orange-200/70 bg-white/80 px-4 py-2.5 backdrop-blur sm:px-5 sm:py-3">
       <div className="flex items-center gap-2.5">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-elder-orange text-white">
           <Lightbulb className="h-6 w-6" />
@@ -97,6 +99,18 @@ export function TopBar() {
         </button>
         <input ref={fileRef} type="file" accept="image/*" onChange={handleFile} className="hidden" />
       </nav>
+
+      {/* 不显眼的设置入口：临时配置 AI 视觉模型接口 */}
+      <button
+        type="button"
+        onClick={() => setSettingsOpen((open) => !open)}
+        aria-label="AI 设置"
+        title="AI 设置"
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-stone-400 hover:bg-stone-100 hover:text-stone-600"
+      >
+        <Settings className="h-4 w-4" />
+      </button>
+      {settingsOpen && <AiSettingsDrawer onClose={() => setSettingsOpen(false)} />}
     </header>
   );
 }

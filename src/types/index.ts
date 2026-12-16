@@ -29,6 +29,9 @@ export interface Point {
   y: number;
 }
 
+/** 标注来源：子女手动 / AI 助手 / 指南回放 */
+export type AnnotationSource = 'child' | 'ai' | 'guide';
+
 /** 子女下发的一条远程指引：红框 + 箭头 + 气泡文字 */
 export interface Annotation extends PercentRect {
   id: string;
@@ -37,6 +40,8 @@ export interface Annotation extends PercentRect {
   /** 箭头起点。点高亮工具自动放在目标区域上方或下方，画框/箭头工具取拖拽起点 */
   tail: Point;
   createdAt: number;
+  /** 缺省为 child（子女手动标注） */
+  source?: AnnotationSource;
 }
 
 /** 从真实界面元素测量出的可交互区域，用于红框磁吸对齐 */
@@ -87,4 +92,94 @@ export interface SceneComponentProps {
   update: (patch: Partial<SceneState>) => void;
   /** 离开场景，回到父母端首页 */
   onExit: () => void;
+}
+
+/* ───────────── 第 2 阶段：AI 识图与反诈拦截 ───────────── */
+
+/** AI 助手对当前画面的风险判断：none 普通难题 / scam 疑似诈骗或诱导扣费 */
+export type AiRisk = 'none' | 'scam';
+
+/** AI 指出的一个位置：内置场景优先按 zoneId 吸附到真实元素，截图场景直接给百分比矩形 */
+export interface AiTarget {
+  zoneId?: string;
+  rect?: PercentRect;
+}
+
+export interface AiResult {
+  id: string;
+  question: string;
+  /** 不超过 2 句的大白话解答，同时也是气泡文字与朗读内容 */
+  answer: string;
+  risk: AiRisk;
+  /** 普通指引：建议点击的位置 */
+  target: AiTarget | null;
+  /** 反诈拦截：关闭或返回入口的位置 */
+  close: AiTarget | null;
+  /** 反诈原因：画面里哪里可疑 */
+  reason: string;
+  /** api 真实大模型 / demo 本地预设分析（零配置兜底） */
+  source: 'api' | 'demo';
+  sceneId: SceneId;
+  createdAt: number;
+}
+
+/** 反诈红灯拦截浮层：命中高危特征时立刻盖在父母端画面上 */
+export interface FraudAlert {
+  id: string;
+  sceneId: SceneId;
+  /** 触发时的弹窗状态；弹窗被关掉后拦截自动解除 */
+  popupStep: PopupStep;
+  reason: string;
+  answer: string;
+  close: AiTarget | null;
+  /** 关闭指引红框上的文字 */
+  closeHint: string;
+  /** 是否已经一键通知孩子 */
+  notified: boolean;
+  createdAt: number;
+}
+
+/** 子女端收到的紧急提醒卡片 */
+export interface ChildAlert {
+  id: string;
+  kind: 'scam';
+  title: string;
+  detail: string;
+  createdAt: number;
+}
+
+/* ───────────── 第 2 阶段：爸妈回放指南 ───────────── */
+
+/** 指南中的一步：对应画面 + 红框 + 提示语 */
+export interface GuideStep {
+  id: string;
+  sceneId: SceneId;
+  /** 这一步出现时的画面状态，回放时自动还原，保证红框落在正确的位置 */
+  scene: SceneState;
+  kind: AnnotationKind;
+  message: string;
+  /** 录制时已经测量好的红框；预置指南只有 zoneId，回放时现场测量 */
+  rect: PercentRect | null;
+  tail: Point | null;
+  zoneId: string | null;
+  /** 录制来源的标注 id：提示语更新、撤销标注时同步维护 */
+  annotationId: string | null;
+}
+
+export interface SavedGuide {
+  id: string;
+  title: string;
+  /** preset 内置示例 / recorded 子女指路时录下来的 */
+  origin: 'preset' | 'recorded';
+  steps: GuideStep[];
+  createdAt: number;
+}
+
+/** 父母端步进式回放状态 */
+export interface Playback {
+  guideId: string;
+  stepIndex: number;
+  /** 红框是否已显示：预置步骤要等画面渲染后按 zoneId 现场测量 */
+  boxShown: boolean;
+  finished: boolean;
 }

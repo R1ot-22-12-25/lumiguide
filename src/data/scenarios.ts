@@ -1,4 +1,4 @@
-import type { ScenarioMeta, SceneState } from '../types';
+import type { SceneId, ScenarioMeta, SceneState } from '../types';
 
 export const SCENARIOS: ScenarioMeta[] = [
   { id: 'hospital', tag: '场景 A', title: '医院挂号缴费', hint: '干扰按钮太多，找不到「去缴费」' },
@@ -13,6 +13,17 @@ export const QUICK_PHRASES = [
 ];
 
 export const DEFAULT_GUIDE_MESSAGE = '点这个闪红框的地方';
+
+/** 父母端「拍屏问 AI」的 3 个适老化快捷问题 */
+export const AI_QUICK_QUESTIONS = ['这个弹窗能点吗？', '下一步该点哪里？', '这是不是诈骗？'];
+
+/** 子女保存指南时按当前场景给出的标题建议 */
+export const GUIDE_TITLE_SUGGESTIONS: Record<SceneId, string> = {
+  hospital: '手机挂号缴费怎么点',
+  popup: '怎么关掉广告弹窗',
+  payment: '支付时怎么输密码',
+  screenshot: '这个页面怎么操作',
+};
 
 export const initialSceneState = (): SceneState => ({
   hospitalStep: 'home',
