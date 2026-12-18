@@ -226,7 +226,7 @@ export function ChildPhone() {
           </div>
         </div>
 
-        {/* 子女端顶部的小窗预览 + 对方通话状态 */}
+        {/* 子女端右上角的小窗预览 + 对方通话状态 */}
         <VideoFloat
           size="sm"
           stream={call.stream}
@@ -237,10 +237,10 @@ export function ChildPhone() {
           videoOn={state.videoOn}
           collapsed={previewCollapsed}
           onToggle={() => setPreviewCollapsed((collapsed) => !collapsed)}
-          className="left-1 top-2"
+          className="right-1 top-2"
         />
         {!previewCollapsed && (
-          <p className="pointer-events-none absolute left-1 top-[86px] z-30 w-[58px] text-center text-[10px] font-bold leading-tight text-white/90">
+          <p className="pointer-events-none absolute right-1 top-[86px] z-30 w-[58px] text-center text-[10px] font-bold leading-tight text-white/90">
             妈妈通话中
           </p>
         )}
@@ -248,7 +248,7 @@ export function ChildPhone() {
         {privacy.length > 0 && (
           <div
             key={state.sceneId}
-            className="animate-pop-in pointer-events-none absolute left-[66px] right-2 top-[46px] z-20 flex items-center gap-2 rounded-xl bg-violet-600 px-3 py-2 text-white shadow-lg"
+            className="animate-pop-in pointer-events-none absolute left-2 right-[66px] top-[46px] z-20 flex items-center gap-2 rounded-xl bg-violet-600 px-3 py-2 text-white shadow-lg"
           >
             <ShieldCheck className="h-5 w-5 shrink-0" />
             <p className="text-[12px] font-bold leading-snug">

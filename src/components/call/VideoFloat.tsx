@@ -20,24 +20,44 @@ interface VideoFloatProps {
   draggable?: boolean;
   /** 拖动边界的参照容器，不传则用最近的 offsetParent */
   containerRef?: RefObject<HTMLElement | null>;
-  /** 初始位置（百分比，0~100，相对于容器），没传时保持 className 的 top/left */
-  initialPos?: { x: number; y: number };
 }
 
+/**
+ * 展开 / 折叠两种形态的尺寸。
+ * 夹紧边界时按「目标尺寸」算，而不是量 DOM，这样过渡动画进行中也不会算错。
+ */
 const SIZES = {
-  md: { w: 104, h: 136, cls: 'h-[136px] w-[104px]' },
-  sm: { w: 58, h: 78, cls: 'h-[78px] w-[58px]' },
+  md: {
+    w: 104,
+    h: 136,
+    collapsedW: 48,
+    collapsedH: 48,
+    expanded: 'h-[136px] w-[104px] rounded-2xl',
+    collapsed: 'h-12 w-12 rounded-full',
+  },
+  sm: {
+    w: 58,
+    h: 78,
+    collapsedW: 40,
+    collapsedH: 40,
+    expanded: 'h-[78px] w-[58px] rounded-2xl',
+    collapsed: 'h-10 w-10 rounded-full',
+  },
 } as const;
 
-/** 拖动超过 5px 才算拖动，否则视作点击 */
+/** 位移小于 5px 算点击，大于等于 5px 算拖动 */
 const CLICK_THRESHOLD = 5;
+/** 浮窗与手机屏幕边缘至少留这么宽的空隙 */
+const EDGE = 4;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-/** 通话小窗：真实摄像头画面 / 演示模拟画面 / 摄像头已关，三种状态都不报错。
- *  无论折叠、展开、拖动，<video> 元素始终常驻挂载，MediaStream 绝不丢失绑定。 */
+/**
+ * 通话小窗：真实摄像头画面 / 演示模拟画面 / 摄像头已关，三种状态都不报错。
+ * 无论折叠、展开、拖动，<video> 始终常驻挂载，MediaStream 绝不丢失绑定。
+ */
 export function VideoFloat({
   stream,
   simulated,
@@ -51,14 +71,13 @@ export function VideoFloat({
   className = '',
   draggable = true,
   containerRef,
-  initialPos,
 }: VideoFloatProps) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
+  // 用 | null 声明，current 才可写：bindVideo 需要把真实元素回填给下面的防黑屏 useEffect
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
-  /** 当前位置（像素，相对于容器）；null 表示还没手动拖过，靠 className 里的 top/left */
+  /** 当前位置（容器内部坐标，像素）；null 表示还没手动拖过，靠 className 里的 top/right */
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
-  /** 正在拖动中：用于区分点击 */
   const dragState = useRef<{
     pointerId: number;
     startClientX: number;
@@ -69,170 +88,155 @@ export function VideoFloat({
   } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  // ======= 1. <video> 元素双保险重绑：保持常驻挂载，绝不丢流 =======
-  // 无论 collapsed / 展开 / 切换 simulated，只要 <video> 真实渲染出来，
-  // 就保证 srcObject 正确绑定并主动 play().catch(() => {})
+  const dims = SIZES[size];
+  const targetW = collapsed ? dims.collapsedW : dims.w;
+  const targetH = collapsed ? dims.collapsedH : dims.h;
+
+  // ======= 1. <video> 双保险重绑：折叠 / 展开 / 切换画面都不会丢流 =======
   useEffect(() => {
     const videoEl = videoRef.current;
     if (!videoEl) return;
-    // live=true 时 <video> 才真的在 DOM 上；否则是 SimulatedVideo 或摄像头已关占位
+    // live 时 <video> 才真的在 DOM 上；否则是模拟画面或摄像头已关占位
     if (!videoOn || simulated || !stream) return;
     try {
-      if (videoEl.srcObject !== stream) {
-        videoEl.srcObject = stream;
-      }
-      const p = videoEl.play();
-      if (p && typeof p.catch === 'function') p.catch(() => undefined);
+      if (videoEl.srcObject !== stream) videoEl.srcObject = stream;
+      const playing = videoEl.play();
+      if (playing && typeof playing.catch === 'function') playing.catch(() => undefined);
     } catch {
-      // iOS 等某些浏览器对 srcObject 赋值有额外限制，静默忽略
+      // 个别浏览器对 srcObject 赋值有额外限制，静默忽略
     }
   }, [stream, videoOn, simulated, collapsed]);
 
-  // video 元素本身也加 ref 回调，确保挂载时就绑定一次（与上面 useEffect 双保险）
+  // ref 回调：元素挂载时立刻绑一次，并把元素回填给 videoRef
   const bindVideo = useCallback(
     (el: HTMLVideoElement | null) => {
-      if (!el) return;
-      if (stream && el.srcObject !== stream) {
-        el.srcObject = stream;
-        const p = el.play();
-        if (p && typeof p.catch === 'function') p.catch(() => undefined);
+      videoRef.current = el;
+      if (!el || !stream) return;
+      try {
+        if (el.srcObject !== stream) el.srcObject = stream;
+        const playing = el.play();
+        if (playing && typeof playing.catch === 'function') playing.catch(() => undefined);
+      } catch {
+        /* 同上 */
       }
     },
     [stream],
   );
 
-  // ======= 2. 拖动逻辑 =======
-  const getContainerRect = useCallback((): DOMRect | null => {
-    const container = containerRef?.current ?? rootRef.current?.offsetParent;
-    if (!container) return null;
-    return (container as HTMLElement).getBoundingClientRect();
+  // ======= 2. 拖动：Pointer Events 通吃鼠标与触屏 =======
+  const getContainer = useCallback((): HTMLElement | null => {
+    const el = containerRef?.current ?? rootRef.current?.offsetParent;
+    return (el as HTMLElement | null) ?? null;
   }, [containerRef]);
 
+  /** 整台手机被等比缩放时，把视口里的位移换算回容器内部坐标 */
+  const getScale = useCallback((container: HTMLElement): number => {
+    const rect = container.getBoundingClientRect();
+    return container.offsetWidth > 0 ? rect.width / container.offsetWidth : 1;
+  }, []);
+
   const clampToContainer = useCallback(
-    (x: number, y: number): { x: number; y: number } => {
-      const root = rootRef.current;
-      if (!root) return { x, y };
-      const containerRect = getContainerRect();
-      if (!containerRect) return { x, y };
-      const floatRect = root.getBoundingClientRect();
-      const maxX = containerRect.width - floatRect.width - 4;
-      const maxY = containerRect.height - floatRect.height - 4;
-      return { x: clamp(x, 4, Math.max(4, maxX)), y: clamp(y, 4, Math.max(4, maxY)) };
+    (x: number, y: number, w: number, h: number): { x: number; y: number } => {
+      const container = getContainer();
+      if (!container) return { x, y };
+      const maxX = container.clientWidth - w - EDGE;
+      const maxY = container.clientHeight - h - EDGE;
+      return { x: clamp(x, EDGE, Math.max(EDGE, maxX)), y: clamp(y, EDGE, Math.max(EDGE, maxY)) };
     },
-    [getContainerRect],
+    [getContainer],
   );
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!draggable) return;
-    // 只有鼠标左键 / 触屏才算拖动
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     const root = rootRef.current;
-    if (!root) return;
-    e.preventDefault();
-    root.setPointerCapture(e.pointerId);
+    const container = getContainer();
+    if (!root || !container) return;
+    if (draggable) {
+      e.preventDefault();
+      try {
+        root.setPointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
+      }
+    }
     const rootRect = root.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    const scale = getScale(container) || 1;
     dragState.current = {
       pointerId: e.pointerId,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      origX: rootRect.left,
-      origY: rootRect.top,
+      origX: (rootRect.left - containerRect.left) / scale,
+      origY: (rootRect.top - containerRect.top) / scale,
       moved: false,
     };
-    setIsDragging(true);
+    setIsDragging(draggable);
   };
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragState.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    const dx = e.clientX - drag.startClientX;
-    const dy = e.clientY - drag.startClientY;
-    if (!drag.moved && Math.hypot(dx, dy) >= CLICK_THRESHOLD) {
+    if (!drag || drag.pointerId !== e.pointerId || !draggable) return;
+    const container = getContainer();
+    if (!container) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) >= CLICK_THRESHOLD) {
       drag.moved = true;
     }
+    // 还没超过阈值：先别动，免得手指轻微抖动就带走浮窗
     if (!drag.moved) return;
-    const containerRect = getContainerRect();
-    if (!containerRect) return;
-    const newLeft = drag.origX - containerRect.left + dx;
-    const newTop = drag.origY - containerRect.top + dy;
-    const clamped = clampToContainer(newLeft, newTop);
-    setPos({ x: clamped.x, y: clamped.y });
+    const scale = getScale(container) || 1;
+    const dx = (e.clientX - drag.startClientX) / scale;
+    const dy = (e.clientY - drag.startClientY) / scale;
+    setPos(clampToContainer(drag.origX + dx, drag.origY + dy, targetW, targetH));
+  };
+
+  const releasePointer = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const root = rootRef.current;
+    if (!root) return;
+    try {
+      if (root.hasPointerCapture(e.pointerId)) root.releasePointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
   };
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragState.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
-    const root = rootRef.current;
-    if (root) {
-      try {
-        root.releasePointerCapture(e.pointerId);
-      } catch {
-        /* ignore */
-      }
-    }
+    releasePointer(e);
     const wasMoved = drag.moved;
     dragState.current = null;
     setIsDragging(false);
-    // 没拖过（位移 < 5px）：视作点击 → 切换折叠
-    if (!wasMoved) {
-      onToggle();
-    }
+    // 没拖过（位移 < 5px）才当作点击 → 折叠 / 展开
+    if (!wasMoved) onToggle();
   };
 
   const handlePointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragState.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
-    const root = rootRef.current;
-    if (root) {
-      try {
-        root.releasePointerCapture(e.pointerId);
-      } catch {
-        /* ignore */
-      }
-    }
+    releasePointer(e);
     dragState.current = null;
     setIsDragging(false);
   };
 
-  // 放大/展开后若浮窗有位置，自动重新夹紧边界（防止放大后超出容器）
+  // 圆球 ↔ 矩形切换后尺寸变了：按新尺寸重新夹紧，边缘超出屏幕就自动修正回容器内
   useEffect(() => {
-    if (collapsed || !pos) return;
-    // 下一帧测量实际尺寸再夹紧
-    const raf = requestAnimationFrame(() => {
-      const clamped = clampToContainer(pos.x, pos.y);
-      if (clamped.x !== pos.x || clamped.y !== pos.y) {
-        setPos(clamped);
-      }
+    setPos((current) => {
+      if (!current) return current;
+      const clamped = clampToContainer(current.x, current.y, targetW, targetH);
+      return clamped.x === current.x && clamped.y === current.y ? current : clamped;
     });
-    return () => cancelAnimationFrame(raf);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [collapsed, size]);
+  }, [collapsed, size, targetW, targetH, clampToContainer]);
 
-  // ======= 3. 渲染：video 常驻挂载，collapsed 用覆盖层遮盖 =======
+  // ======= 3. 渲染：画面层常驻挂载，折叠时只隐藏不卸载 =======
   const live = videoOn && !simulated && Boolean(stream);
-  const sizeCls = SIZES[size].cls;
-
-  // 初始位置（仅首次）：若传了 initialPos 且还没手动拖过，就用 initialPos
-  useEffect(() => {
-    if (pos === null && initialPos && rootRef.current) {
-      const containerRect = getContainerRect();
-      const rootRect = rootRef.current.getBoundingClientRect();
-      if (containerRect) {
-        const x = (initialPos.x / 100) * containerRect.width - rootRect.width / 2;
-        const y = (initialPos.y / 100) * containerRect.height - rootRect.height / 2;
-        const clamped = clampToContainer(x, y);
-        setPos(clamped);
-      }
-    }
-    // 仅挂载时跑一次
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const positionStyle = pos
-    ? { position: 'absolute' as const, left: pos.x, top: pos.y }
-    : undefined;
-
+  const sizeCls = collapsed ? dims.collapsed : dims.expanded;
   const cursorCls = draggable ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : '';
+  // 折叠时外层不再裁切，展开角标贴着圆球边也不会被切掉
+  const overflowCls = collapsed ? 'overflow-visible' : 'overflow-hidden';
+  // 拖过之后用内联坐标定位：必须把 className 里的 right / bottom 置为 auto，否则两边打架
+  const positionStyle = pos
+    ? { left: pos.x, top: pos.y, right: 'auto', bottom: 'auto' }
+    : undefined;
 
   return (
     <div
@@ -242,57 +246,43 @@ export function VideoFloat({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerCancel}
       style={positionStyle}
-      className={`absolute z-40 touch-none select-none overflow-hidden rounded-2xl bg-stone-900/80 shadow-lg ring-2 ring-white/70 ${sizeCls} ${cursorCls} ${className}`}
+      aria-label={collapsed ? '展开视频小窗' : '折叠视频小窗'}
+      className={`absolute z-40 touch-none select-none bg-stone-900 shadow-lg ring-2 ring-white/70 transition-[width,height,border-radius] duration-200 ${sizeCls} ${overflowCls} ${cursorCls} ${className}`}
     >
-      {/* 顶部拖拽提示小横条 —— 只有可拖动且非 collapsed 时可见 */}
-      {draggable && !collapsed && (
-        <div className="pointer-events-none absolute left-1/2 top-1 z-20 h-[4px] w-5 -translate-x-1/2 rounded-full bg-white/40" />
-      )}
+      {/* 画面层：折叠时只加 opacity-0 / pointer-events-none，<video> 始终留在 DOM 里 */}
+      <div className={`h-full w-full ${collapsed ? 'pointer-events-none opacity-0' : ''}`}>
+        {live ? (
+          <video ref={bindVideo} autoPlay muted playsInline className="h-full w-full object-cover" />
+        ) : videoOn ? (
+          <SimulatedVideo name={name} seconds={seconds} micOn={micOn} compact={size === 'sm'} />
+        ) : (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-white/80">
+            <VideoOff className={size === 'sm' ? 'h-5 w-5' : 'h-7 w-7'} />
+            {size === 'md' && <span className="text-[11px] font-bold">摄像头已关</span>}
+          </div>
+        )}
+      </div>
 
-      {/* 视频 / 占位内容：常驻渲染，绝不因 collapsed 卸载 */}
-      {live ? (
-        <video
-          ref={bindVideo}
-          autoPlay
-          muted
-          playsInline
-          className="h-full w-full object-cover"
-        />
-      ) : videoOn ? (
-        <SimulatedVideo name={name} seconds={seconds} micOn={micOn} compact={size === 'sm'} />
-      ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-white/80">
-          <VideoOff className={size === 'sm' ? 'h-5 w-5' : 'h-7 w-7'} />
-          {size === 'md' && <span className="text-[11px] font-bold">摄像头已关</span>}
+      {/* 折叠态：100% 不透明的纯色圆球，彻底盖住背后画面 */}
+      {collapsed && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-full bg-stone-800">
+          <span className="text-[15px] font-extrabold leading-none text-white">{name.slice(0, 1)}</span>
+          <span className="absolute bottom-0 right-0 flex h-4 w-4 items-center justify-center rounded-full bg-white text-stone-700 shadow">
+            <Maximize2 className="h-2.5 w-2.5" />
+          </span>
         </div>
       )}
 
-      {/* collapsed 时：整层盖一张圆形头像按钮 */}
-      {collapsed && (
-        <button
-          type="button"
-          aria-label="展开视频小窗"
-          // collapsed 时整层按钮只在"没被拖动"时才响应点击——但上面已用 PointerUp 区分过了，
-          // 这里的 onClick 只是兜底，正常路径走 PointerUp
-          onClick={() => {}}
-          className="absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-stone-900/80"
-        >
-          <span className="text-[16px] font-extrabold text-white">{name.slice(0, 1)}</span>
-          <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-white text-stone-700 shadow">
-            <Maximize2 className="h-3 w-3" />
-          </span>
-        </button>
-      )}
-
-      {/* 展开时：底部计时 + 闭麦指示 */}
+      {/* 展开态：拖拽小横条 + 计时条 + 折叠图标 */}
       {!collapsed && (
         <>
+          {draggable && (
+            <div className="pointer-events-none absolute left-1/2 top-1 z-20 h-[4px] w-5 -translate-x-1/2 rounded-full bg-white/40" />
+          )}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-black/50 px-1.5 py-0.5 text-[10px] font-bold text-white">
             <span>{formatDuration(seconds)}</span>
             {!micOn && <MicOff className="h-3 w-3 text-red-300" />}
           </div>
-          {/* 右上角折叠按钮：为避免与拖动冲突，整层靠 PointerUp 已能处理点击，
-              这里保留一个小型 Minimize2 图标作视觉提示，但不绑独立 onClick */}
           <div className="pointer-events-none absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/45 text-white">
             <Minimize2 className="h-3 w-3" />
           </div>

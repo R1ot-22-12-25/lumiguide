@@ -1,13 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, type PointerEvent } from 'react';
 import { BatteryFull, Signal, Wifi } from 'lucide-react';
 import { useZoneRects } from '../hooks/useZoneRects';
 import { useGuide } from '../store/useGuideStore';
 import { pointerToPercent } from '../utils/geometry';
 import { AnnotationLayer } from './AnnotationLayer';
 import { MockAppScreens } from './MockAppScreens';
-import { useCallMediaState } from './call/CallMediaProvider';
 import { TextTipBubble } from './call/TextTipBubble';
-import { VideoFloat } from './call/VideoFloat';
 import { CallingOverlay } from './parent/CallingOverlay';
 import { FraudShield } from './parent/FraudShield';
 import { GuidebookScreen } from './parent/GuidebookScreen';
@@ -54,8 +52,6 @@ export function ParentScreen({ mode }: ParentScreenProps) {
   const zonesRef = useRef(targets);
   zonesRef.current = targets;
   const locatedRef = useRef<string | null>(null);
-  const [floatCollapsed, setFloatCollapsed] = useState(false);
-  const call = useCallMediaState();
   const { playback, tip } = state;
   const step =
     playback && !playback.finished
@@ -117,19 +113,6 @@ export function ParentScreen({ mode }: ParentScreenProps) {
       <FraudShield zones={targets} />
       {tip && <TextTipBubble text={tip} top={playback ? 54 : 36} onRead={device ? () => readAloud(tip) : undefined} />}
       <PlaybackOverlay mode={mode} />
-      {device && state.callState === 'connected' && (
-        <VideoFloat
-          stream={call.stream}
-          simulated={call.simulated}
-          name="孩子"
-          seconds={call.seconds}
-          micOn={state.micOn}
-          videoOn={state.videoOn}
-          collapsed={floatCollapsed}
-          onToggle={() => setFloatCollapsed((collapsed) => !collapsed)}
-          className="right-2 top-[56px]"
-        />
-      )}
       {state.toast && (
         <p className="animate-pop-in pointer-events-none absolute inset-x-6 bottom-4 z-50 rounded-2xl bg-stone-900/90 px-3 py-2 text-center text-[16px] font-bold text-white shadow-lg">
           {state.toast}
