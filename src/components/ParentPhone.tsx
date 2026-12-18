@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, ChevronRight, Info, Volume2 } from 'lucide-react';
 import { useSpeech } from '../hooks/useSpeech';
 import { useGuide } from '../store/useGuideStore';
@@ -6,6 +6,8 @@ import type { CallState, Feedback, Playback } from '../types';
 import { ParentScreen } from './ParentScreen';
 import { PARENT_FOOTER_HEIGHT, PARENT_SCREEN_HEIGHT, PhoneFrame } from './PhoneFrame';
 import { CallControls } from './call/CallControls';
+import { useCallMediaState } from './call/CallMediaProvider';
+import { VideoFloat } from './call/VideoFloat';
 
 function FeedbackOverlay({ feedback }: { feedback: Feedback }) {
   if (feedback.kind === 'correct') {
@@ -163,6 +165,8 @@ export function ParentPhone() {
   } = useGuide();
   const { supported, speaking, speak } = useSpeech();
   const { callState, lastSpoken, speechTick, speechOn, speechForce, playback, micOn, videoOn } = state;
+  const call = useCallMediaState();
+  const [videoCollapsed, setVideoCollapsed] = useState(false);
 
   // 子女每下发一条指引（或父母点「重听 / 点此朗读」），都在父母这台设备上朗读出来；
   // 自动播报关闭时只朗读手动触发的内容
@@ -208,6 +212,20 @@ export function ParentPhone() {
     >
       <ParentScreen mode="device" />
       {state.feedback && <FeedbackOverlay feedback={state.feedback} />}
+      {callState === 'connected' && (
+        <VideoFloat
+          size="md"
+          stream={call.stream}
+          simulated={call.simulated}
+          name="女儿"
+          seconds={call.seconds}
+          micOn={micOn}
+          videoOn={videoOn}
+          collapsed={videoCollapsed}
+          onToggle={() => setVideoCollapsed((v) => !v)}
+          className="right-2 top-2"
+        />
+      )}
     </PhoneFrame>
   );
 }
