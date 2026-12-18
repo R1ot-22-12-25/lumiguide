@@ -13,8 +13,17 @@ interface CloseGuide {
 function resolveClose(fraud: FraudAlert, scene: SceneState, zones: Zone[]): CloseGuide {
   if (fraud.sceneId === 'popup') {
     const onClaimPage = scene.popupStep === 'claim';
-    const zone = zones.find((item) => item.id === (onClaimPage ? 'claim-back' : 'popup-close'));
-    return { rect: zone ?? null, hint: onClaimPage ? '点左上角返回' : '点右上角的小叉号', onClaimPage };
+    if (onClaimPage) {
+      const back = zones.find((item) => item.id === 'claim-back');
+      return { rect: back ?? null, hint: '点左上角返回', onClaimPage };
+    }
+    // 软件改版后关闭入口可能从右上角叉号换成左下角「跳过广告」，以当前画面上真实存在的为准
+    const zone = zones.find((item) => item.id === 'popup-close') ?? zones.find((item) => item.id === 'popup-skip');
+    return {
+      rect: zone ?? null,
+      hint: zone?.id === 'popup-skip' ? '点左下角的「跳过广告」' : '点右上角的小叉号',
+      onClaimPage,
+    };
   }
   const zone = zones.find((item) => item.id === fraud.close?.zoneId);
   return { rect: zone ?? fraud.close?.rect ?? null, hint: fraud.closeHint, onClaimPage: false };

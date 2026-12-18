@@ -3,6 +3,7 @@ import { ChildPhone } from './components/ChildPhone';
 import { ParentPhone } from './components/ParentPhone';
 import { PHONE_HEIGHT, PHONE_WIDTH, TAG_HEIGHT } from './components/PhoneFrame';
 import { TopBar } from './components/TopBar';
+import { CallMediaProvider } from './components/call/CallMediaProvider';
 import { useElementSize } from './hooks/useElementSize';
 import { GuideProvider, useGuide } from './store/useGuideStore';
 
@@ -61,10 +62,12 @@ function Stage() {
 export default function App() {
   return (
     <GuideProvider>
-      <div className="flex h-screen flex-col bg-paper text-stone-800">
-        <TopBar />
-        <Stage />
-      </div>
+      <CallMediaProvider>
+        <div className="flex h-screen flex-col bg-paper text-stone-800">
+          <TopBar />
+          <Stage />
+        </div>
+      </CallMediaProvider>
     </GuideProvider>
   );
 }

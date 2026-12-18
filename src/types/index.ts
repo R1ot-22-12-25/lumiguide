@@ -29,8 +29,8 @@ export interface Point {
   y: number;
 }
 
-/** 标注来源：子女手动 / AI 助手 / 指南回放 */
-export type AnnotationSource = 'child' | 'ai' | 'guide';
+/** 标注来源：子女手动 / 指南回放（AI 自适应定位） */
+export type AnnotationSource = 'child' | 'guide';
 
 /** 子女下发的一条远程指引：红框 + 箭头 + 气泡文字 */
 export interface Annotation extends PercentRect {
@@ -42,6 +42,8 @@ export interface Annotation extends PercentRect {
   createdAt: number;
   /** 缺省为 child（子女手动标注） */
   source?: AnnotationSource;
+  /** 气泡上方的小角标，例如「AI 已定位」 */
+  badge?: string;
 }
 
 /** 从真实界面元素测量出的可交互区域，用于红框磁吸对齐 */
@@ -92,35 +94,20 @@ export interface SceneComponentProps {
   update: (patch: Partial<SceneState>) => void;
   /** 离开场景，回到父母端首页 */
   onExit: () => void;
+  /** 演示开关「模拟 App 改版」：只有广告弹窗场景用到 */
+  redesigned?: boolean;
+  onToggleRedesigned?: () => void;
 }
 
-/* ───────────── 第 2 阶段：AI 识图与反诈拦截 ───────────── */
+/* ───────────── AI 语义指南与反诈拦截 ───────────── */
 
-/** AI 助手对当前画面的风险判断：none 普通难题 / scam 疑似诈骗或诱导扣费 */
+/** AI 对当前画面的风险判断：none 普通难题 / scam 疑似诈骗或诱导扣费 */
 export type AiRisk = 'none' | 'scam';
 
 /** AI 指出的一个位置：内置场景优先按 zoneId 吸附到真实元素，截图场景直接给百分比矩形 */
 export interface AiTarget {
   zoneId?: string;
   rect?: PercentRect;
-}
-
-export interface AiResult {
-  id: string;
-  question: string;
-  /** 不超过 2 句的大白话解答，同时也是气泡文字与朗读内容 */
-  answer: string;
-  risk: AiRisk;
-  /** 普通指引：建议点击的位置 */
-  target: AiTarget | null;
-  /** 反诈拦截：关闭或返回入口的位置 */
-  close: AiTarget | null;
-  /** 反诈原因：画面里哪里可疑 */
-  reason: string;
-  /** api 真实大模型 / demo 本地预设分析（零配置兜底） */
-  source: 'api' | 'demo';
-  sceneId: SceneId;
-  createdAt: number;
 }
 
 /** 反诈红灯拦截浮层：命中高危特征时立刻盖在父母端画面上 */
@@ -148,20 +135,29 @@ export interface ChildAlert {
   createdAt: number;
 }
 
-/* ───────────── 第 2 阶段：爸妈回放指南 ───────────── */
+/* ───────────── 爸妈回放指南（AI 语义化记录 + 自适应回放） ───────────── */
 
-/** 指南中的一步：对应画面 + 红框 + 提示语 */
+/** 指南中的一步：语义描述 + 画面快照 + 兜底坐标 */
 export interface GuideStep {
   id: string;
   sceneId: SceneId;
-  /** 这一步出现时的画面状态，回放时自动还原，保证红框落在正确的位置 */
+  /** 这一步出现时的画面状态，回放时自动还原 */
   scene: SceneState;
   kind: AnnotationKind;
+  /** 子女录制时的原始提示语，只作兜底参考 */
   message: string;
-  /** 录制时已经测量好的红框；预置指南只有 zoneId，回放时现场测量 */
+  /** AI 提炼的操作意图，例如「关闭广告弹窗」 */
+  intent: string;
+  /** AI 提炼的目标特征描述，例如「角落带叉号或『跳过』字样的关闭按钮」 */
+  targetHint: string;
+  /** AI 改写给父母看的大白话，回放时显示并朗读 */
+  instruction: string;
+  /** 录制时测得的红框：仅作兜底参考，软件改版后不依赖它 */
   rect: PercentRect | null;
   tail: Point | null;
+  /** 录制时红框吸附到的元素 id 与名称，仅作兜底参考 */
   zoneId: string | null;
+  zoneLabel: string | null;
   /** 录制来源的标注 id：提示语更新、撤销标注时同步维护 */
   annotationId: string | null;
 }
@@ -179,7 +175,9 @@ export interface SavedGuide {
 export interface Playback {
   guideId: string;
   stepIndex: number;
-  /** 红框是否已显示：预置步骤要等画面渲染后按 zoneId 现场测量 */
-  boxShown: boolean;
+  /** AI 正在当前界面上定位这一步的目标 */
+  locating: boolean;
+  /** AI 定位到的元素 id；画面坐标变化时红框实时跟随它 */
+  targetZoneId: string | null;
   finished: boolean;
 }

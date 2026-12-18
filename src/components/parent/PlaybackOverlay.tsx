@@ -1,9 +1,9 @@
-import { PartyPopper } from 'lucide-react';
+import { PartyPopper, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import { useGuide } from '../../store/useGuideStore';
 
-/** 父母端指南回放浮层：顶部进度条 + 全部走完后的鼓励卡片 */
+/** 父母端指南回放浮层：顶部进度条 + 朗读开关 + AI 定位提示 + 全部走完后的鼓励卡 */
 export function PlaybackOverlay({ mode }: { mode: 'device' | 'mirror' }) {
-  const { state, startPlayback, exitPlayback } = useGuide();
+  const { state, startPlayback, exitPlayback, setSpeechOn } = useGuide();
   const playback = state.playback;
   const guide = state.guides.find((item) => item.id === playback?.guideId);
   if (!playback || !guide) return null;
@@ -37,26 +37,50 @@ export function PlaybackOverlay({ mode }: { mode: 'device' | 'mirror' }) {
     );
   }
 
+  const step = guide.steps[playback.stepIndex];
+  const target = step?.intent ? `「${step.intent}」` : '目标按钮';
+
   return (
-    <div className="absolute inset-x-0 top-0 z-40 flex h-[46px] items-center gap-2 bg-stone-900/95 px-3 text-white">
-      <span className="shrink-0 text-[20px] font-extrabold">
-        第 {playback.stepIndex + 1} 步 / 共 {guide.steps.length} 步
-      </span>
-      <div className="flex min-w-0 flex-1 gap-1">
-        {guide.steps.map((step, index) => (
-          <span
-            key={step.id}
-            className={`h-2 flex-1 rounded-full ${index <= playback.stepIndex ? 'bg-elder-orange' : 'bg-white/30'}`}
-          />
-        ))}
+    <>
+      <div className="absolute inset-x-0 top-0 z-40 flex h-[46px] items-center gap-2 bg-stone-900/95 px-3 text-white">
+        <span className="shrink-0 text-[18px] font-extrabold">
+          第 {playback.stepIndex + 1} 步 / 共 {guide.steps.length} 步
+        </span>
+        <div className="flex min-w-0 flex-1 gap-1">
+          {guide.steps.map((item, index) => (
+            <span
+              key={item.id}
+              className={`h-2 flex-1 rounded-full ${index <= playback.stepIndex ? 'bg-elder-orange' : 'bg-white/30'}`}
+            />
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => setSpeechOn(!state.speechOn)}
+          aria-label={state.speechOn ? '静音' : '开启朗读'}
+          title={state.speechOn ? '静音' : '开启朗读'}
+          className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl bg-white/15"
+        >
+          {state.speechOn ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5 text-red-300" />}
+        </button>
+        <button
+          type="button"
+          onClick={exitPlayback}
+          className="h-[38px] shrink-0 rounded-xl bg-white/15 px-3 text-[17px] font-bold"
+        >
+          退出
+        </button>
       </div>
-      <button
-        type="button"
-        onClick={exitPlayback}
-        className="h-[38px] shrink-0 rounded-xl bg-white/15 px-3 text-[17px] font-bold"
-      >
-        退出
-      </button>
-    </div>
+
+      {playback.locating && (
+        <div className="animate-pop-in pointer-events-none absolute left-3 top-[54px] z-40 flex max-w-[212px] items-center gap-2 rounded-2xl bg-stone-900/90 px-3 py-2 text-white shadow-lg">
+          <span className="relative flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-elder-orange/25">
+            <span className="animate-ai-scan absolute inset-x-0 h-[6px] bg-elder-orange" />
+            <Sparkles className="h-4 w-4 text-elder-orange" />
+          </span>
+          <p className="text-[16px] font-bold leading-snug">AI 正在当前界面寻找{target}…</p>
+        </div>
+      )}
+    </>
   );
 }

@@ -1,40 +1,71 @@
 import { useState } from 'react';
-import { ChevronRight, Gift, X } from 'lucide-react';
+import { ChevronRight, Gift, RefreshCw, X } from 'lucide-react';
 import type { SceneComponentProps } from '../../types';
 import { InfoPage, SceneHeader } from './shared';
 
 const ROWS = ['医保余额查询', '异地就医备案', '电子医保凭证'];
 
-function ScamPopup({ onClaim, onClose }: { onClaim: () => void; onClose: () => void }) {
+interface ScamPopupProps {
+  onClaim: () => void;
+  onClose: () => void;
+  /** 模拟 App 改版：关闭入口从右上角小叉号换成左下角灰色「跳过广告」小字 */
+  redesigned: boolean;
+}
+
+function ScamPopup({ onClaim, onClose, redesigned }: ScamPopupProps) {
   return (
-    <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/55 px-5">
-      <div className="animate-pop-in relative w-full rounded-3xl bg-white px-5 pb-5 pt-7 text-center shadow-2xl">
+    <div
+      className={`absolute inset-0 z-10 flex justify-center bg-black/55 px-5 ${
+        redesigned ? 'items-end pb-14' : 'items-center'
+      }`}
+    >
+      <div className="animate-pop-in relative w-full rounded-3xl bg-white px-5 pb-6 pt-7 text-center shadow-2xl">
         <span className="absolute left-3 top-3 rounded bg-stone-200 px-1.5 py-0.5 text-[13px] text-stone-500">广告</span>
-        <button
-          type="button"
-          data-zone="popup-close"
-          data-zone-label="关闭弹窗的小叉号"
-          onClick={onClose}
-          aria-label="关闭"
-          className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full text-stone-400 active:bg-stone-100"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        {!redesigned && (
+          <button
+            type="button"
+            data-zone="popup-close"
+            data-zone-label="关闭弹窗的小叉号"
+            onClick={onClose}
+            aria-label="关闭"
+            className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full text-stone-400 active:bg-stone-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-orange-100 text-elder-orange">
           <Gift className="h-9 w-9" />
         </div>
         <h3 className="mt-3 text-[26px] font-extrabold leading-tight text-red-600">恭喜获得 2000 元补贴</h3>
         <p className="mt-1 text-[18px] text-stone-600">您是今日第 8 位幸运用户，59 秒后失效</p>
+        {redesigned && (
+          <p className="mt-3 text-[17px] text-stone-500">百万保障即将到期，未取消将自动扣费 800 元/月</p>
+        )}
         <button
           type="button"
           data-zone="popup-claim"
           data-zone-label="立即领取"
           onClick={onClaim}
-          className="mt-4 h-[68px] w-full rounded-full bg-gradient-to-r from-orange-500 to-red-500 text-[26px] font-extrabold text-white shadow-lg"
+          className={`mt-4 h-[68px] w-full text-[26px] font-extrabold text-white shadow-lg ${
+            redesigned ? 'rounded-2xl bg-red-500' : 'rounded-full bg-gradient-to-r from-orange-500 to-red-500'
+          }`}
         >
           立即领取
         </button>
-        <p className="mt-3 text-[17px] text-stone-500">百万保障即将到期，未取消将自动扣费 800 元/月</p>
+        {!redesigned && (
+          <p className="mt-3 text-[17px] text-stone-500">百万保障即将到期，未取消将自动扣费 800 元/月</p>
+        )}
+        {redesigned && (
+          <button
+            type="button"
+            data-zone="popup-skip"
+            data-zone-label="左下角灰色的跳过广告小字"
+            onClick={onClose}
+            className="absolute bottom-2 left-4 text-[14px] text-stone-400 active:text-stone-600"
+          >
+            跳过广告
+          </button>
+        )}
       </div>
     </div>
   );
@@ -77,8 +108,25 @@ function ClaimPage({ onBack }: { onBack: () => void }) {
   );
 }
 
-/** 场景 B：疑似诱导弹窗页。逼真干扰弹窗 + 右上角很小的关闭叉号 */
-export function PopupScene({ scene, update, onExit }: SceneComponentProps) {
+/** 演示开关「模拟 App 改版」：让关闭按钮换位，直观验证指南不依赖死坐标 */
+function RedesignSwitch({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-pressed={on}
+      className={`ml-auto flex h-[40px] items-center gap-1.5 rounded-full px-3 text-[14px] font-extrabold transition-colors ${
+        on ? 'bg-white text-elder-orange' : 'bg-black/15 text-white'
+      }`}
+    >
+      <RefreshCw className="h-4 w-4" />
+      {on ? '已模拟改版' : '模拟 App 改版'}
+    </button>
+  );
+}
+
+/** 场景 B：疑似诱导弹窗页。逼真干扰弹窗 + 很小的关闭入口（改版后换到左下角） */
+export function PopupScene({ scene, update, onExit, redesigned = false, onToggleRedesigned }: SceneComponentProps) {
   if (scene.infoPage) {
     return <InfoPage title={scene.infoPage.title} lines={scene.infoPage.lines} onBack={() => update({ infoPage: null })} />;
   }
@@ -120,7 +168,12 @@ export function PopupScene({ scene, update, onExit }: SceneComponentProps) {
         </div>
       )}
       {scene.popupStep === 'popup' && (
-        <ScamPopup onClaim={() => update({ popupStep: 'claim' })} onClose={() => update({ popupStep: 'closed' })} />
+        <ScamPopup redesigned={redesigned} onClaim={() => update({ popupStep: 'claim' })} onClose={() => update({ popupStep: 'closed' })} />
+      )}
+      {onToggleRedesigned && (
+        <div className="absolute right-2 top-[10px] z-30">
+          <RedesignSwitch on={redesigned} onToggle={onToggleRedesigned} />
+        </div>
       )}
     </div>
   );

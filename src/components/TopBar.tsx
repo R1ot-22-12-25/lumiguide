@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent } from 'react';
-import { Columns2, ImagePlus, Lightbulb, Settings, Smartphone, Tablet } from 'lucide-react';
+import { Columns2, ImagePlus, Lightbulb, RefreshCw, Settings, Smartphone, Tablet } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { SCENARIOS } from '../data/scenarios';
 import { useGuide } from '../store/useGuideStore';
@@ -13,7 +13,7 @@ const VIEW_MODES: { id: ViewMode; label: string; icon: LucideIcon }[] = [
 ];
 
 export function TopBar() {
-  const { state, setViewMode, selectScene, setParentScreen, uploadScreenshot } = useGuide();
+  const { state, setViewMode, selectScene, setParentScreen, uploadScreenshot, setPopupRedesigned } = useGuide();
   const fileRef = useRef<HTMLInputElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const inScenario = state.parentScreen === 'scenario';
@@ -99,6 +99,22 @@ export function TopBar() {
         </button>
         <input ref={fileRef} type="file" accept="image/*" onChange={handleFile} className="hidden" />
       </nav>
+
+      {/* 演示开关：模拟 App 改版，验证指南不依赖死坐标 */}
+      <button
+        type="button"
+        onClick={() => setPopupRedesigned(!state.popupRedesigned)}
+        aria-pressed={state.popupRedesigned}
+        title="开启后，场景 B 广告弹窗的关闭按钮会从右上角叉号换到左下角「跳过广告」"
+        className={`flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3 text-[13px] font-bold transition-colors ${
+          state.popupRedesigned
+            ? 'bg-elder-orange text-white'
+            : 'border border-dashed border-elder-orange text-elder-orange hover:bg-orange-50'
+        }`}
+      >
+        <RefreshCw className="h-4 w-4" />
+        模拟 App 改版（关闭按钮换位）
+      </button>
 
       {/* 不显眼的设置入口：临时配置 AI 视觉模型接口 */}
       <button

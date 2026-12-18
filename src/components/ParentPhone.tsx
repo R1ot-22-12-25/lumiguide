@@ -5,6 +5,7 @@ import { useGuide } from '../store/useGuideStore';
 import type { CallState, Feedback, Playback } from '../types';
 import { ParentScreen } from './ParentScreen';
 import { PARENT_FOOTER_HEIGHT, PARENT_SCREEN_HEIGHT, PhoneFrame } from './PhoneFrame';
+import { CallControls } from './call/CallControls';
 
 function FeedbackOverlay({ feedback }: { feedback: Feedback }) {
   if (feedback.kind === 'correct') {
@@ -39,9 +40,15 @@ interface ParentFooterProps {
   speechSupported: boolean;
   playback: Playback | null;
   lastStep: boolean;
+  micOn: boolean;
+  videoOn: boolean;
+  speechOn: boolean;
   onReplay: () => void;
   onNext: () => void;
   onExitPlayback: () => void;
+  onMic: () => void;
+  onVideo: () => void;
+  onSpeech: () => void;
   onEnd: () => void;
 }
 
@@ -52,9 +59,15 @@ function ParentFooter({
   speechSupported,
   playback,
   lastStep,
+  micOn,
+  videoOn,
+  speechOn,
   onReplay,
   onNext,
   onExitPlayback,
+  onMic,
+  onVideo,
+  onSpeech,
   onEnd,
 }: ParentFooterProps) {
   // 指南回放：超大「下一步」按钮，不点红框也能前进
@@ -93,65 +106,75 @@ function ParentFooter({
     );
   }
 
-  if (callState !== 'connected') {
-    // AI 助手回答过之后，没接通也能重听
-    if (canReplay) {
-      return (
-        <div className="flex h-full items-center border-t-2 border-stone-200 bg-elder-bg px-3">
-          <button
-            type="button"
-            onClick={onReplay}
-            className="flex h-[58px] w-full items-center justify-center gap-2 rounded-2xl bg-elder-green text-[22px] font-bold text-white"
-          >
-            <Volume2 className={`h-7 w-7 ${speaking ? 'animate-pulse' : ''}`} />
-            {speaking ? '正在朗读…' : '重听一遍'}
-          </button>
-        </div>
-      );
-    }
+  // 通话中：微信风格的圆形控制按钮，说话就能指路，不强制打字
+  if (callState === 'connected') {
     return (
-      <div className="flex h-full items-center justify-center border-t-2 border-stone-200 bg-elder-bg px-4 text-center">
-        <p className="text-[17px] text-stone-400">
-          {callState === 'ringing'
-            ? '正在呼叫孩子…'
-            : speechSupported
-              ? '需要帮忙时，在首页点「喊孩子指路」'
-              : '当前浏览器不支持语音朗读'}
-        </p>
+      <div className="flex h-full items-center border-t-2 border-stone-200 bg-elder-bg px-2">
+        <CallControls
+          micOn={micOn}
+          videoOn={videoOn}
+          speechOn={speechOn}
+          onMic={onMic}
+          onVideo={onVideo}
+          onSpeech={onSpeech}
+          onHangUp={onEnd}
+        />
+      </div>
+    );
+  }
+
+  if (canReplay) {
+    return (
+      <div className="flex h-full items-center border-t-2 border-stone-200 bg-elder-bg px-3">
+        <button
+          type="button"
+          onClick={onReplay}
+          className="flex h-[58px] w-full items-center justify-center gap-2 rounded-2xl bg-elder-green text-[22px] font-bold text-white"
+        >
+          <Volume2 className={`h-7 w-7 ${speaking ? 'animate-pulse' : ''}`} />
+          {speaking ? '正在朗读…' : '重听一遍'}
+        </button>
       </div>
     );
   }
   return (
-    <div className="flex h-full items-center gap-2 border-t-2 border-stone-200 bg-elder-bg px-3">
-      <button
-        type="button"
-        onClick={onReplay}
-        disabled={!canReplay}
-        className="flex h-[58px] flex-1 items-center justify-center gap-2 rounded-2xl bg-elder-green text-[22px] font-bold text-white disabled:bg-stone-300"
-      >
-        <Volume2 className={`h-7 w-7 ${speaking ? 'animate-pulse' : ''}`} />
-        {speaking ? '正在朗读…' : '重听一遍'}
-      </button>
-      <button
-        type="button"
-        onClick={onEnd}
-        className="h-[58px] w-[92px] rounded-2xl border-2 border-elder-orange text-[20px] font-bold text-elder-orange"
-      >
-        结束
-      </button>
+    <div className="flex h-full items-center justify-center border-t-2 border-stone-200 bg-elder-bg px-4 text-center">
+      <p className="text-[17px] text-stone-400">
+        {callState === 'ringing'
+          ? '正在呼叫孩子…'
+          : speechSupported
+            ? '需要帮忙时，在首页点「喊孩子指路」'
+            : '当前浏览器不支持语音朗读'}
+      </p>
     </div>
   );
 }
 
 export function ParentPhone() {
-  const { state, replaySpeech, setCallState, advancePlayback, exitPlayback } = useGuide();
+  const {
+    state,
+    readAloud,
+    setCallState,
+    advancePlayback,
+    exitPlayback,
+    toggleMic,
+    toggleVideo,
+    setSpeechOn,
+  } = useGuide();
   const { supported, speaking, speak } = useSpeech();
-  const { callState, lastSpoken, speechTick, playback } = state;
+  const { callState, lastSpoken, speechTick, speechOn, speechForce, playback, micOn, videoOn } = state;
 
-  // 子女每下发一条指引（或父母点「重听一遍」），都在父母这台设备上朗读出来
+  // 子女每下发一条指引（或父母点「重听 / 点此朗读」），都在父母这台设备上朗读出来；
+  // 自动播报关闭时只朗读手动触发的内容
   useEffect(() => {
-    if (speechTick > 0) speak(lastSpoken);
+    if (speechTick > 0 && (speechOn || speechForce)) speak(lastSpoken);
+    // 只在朗读触发时执行：手动切换播报开关不会把上一条重读一遍
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [speechTick, lastSpoken, speak]);
+
+  useEffect(() => {
+    if (!speechOn && supported) window.speechSynthesis.cancel();
+  }, [speechOn, supported]);
 
   const guide = state.guides.find((item) => item.id === playback?.guideId);
   const lastStep = Boolean(guide && playback && playback.stepIndex >= guide.steps.length - 1);
@@ -170,9 +193,15 @@ export function ParentPhone() {
           speechSupported={supported}
           playback={playback}
           lastStep={lastStep}
-          onReplay={replaySpeech}
+          micOn={micOn}
+          videoOn={videoOn}
+          speechOn={speechOn}
+          onReplay={() => readAloud(lastSpoken)}
           onNext={advancePlayback}
           onExitPlayback={exitPlayback}
+          onMic={toggleMic}
+          onVideo={toggleVideo}
+          onSpeech={() => setSpeechOn(!speechOn)}
           onEnd={() => setCallState('idle')}
         />
       }

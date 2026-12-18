@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BookMarked } from 'lucide-react';
+import { BookMarked, Sparkles } from 'lucide-react';
 import { GUIDE_TITLE_SUGGESTIONS } from '../../data/scenarios';
 import { useGuide } from '../../store/useGuideStore';
 
@@ -8,14 +8,16 @@ interface SaveGuidePanelProps {
   onSaved: () => void;
 }
 
-/** 把本次协助自动录下的步骤存成爸妈指南：改个标题就能保存，敏感步骤已被自动排除 */
+/** 把本次协助自动录下的步骤存成爸妈指南：AI 先把每步提炼成语义步骤，改个标题就能保存 */
 export function SaveGuidePanel({ onClose, onSaved }: SaveGuidePanelProps) {
   const { state, saveGuide } = useGuide();
   const [title, setTitle] = useState(GUIDE_TITLE_SUGGESTIONS[state.sceneId]);
   const steps = state.recorded;
+  const busy = state.summarizing;
 
-  const handleSave = () => {
-    saveGuide(title.trim() || GUIDE_TITLE_SUGGESTIONS[state.sceneId]);
+  const handleSave = async () => {
+    if (busy) return;
+    await saveGuide(title.trim() || GUIDE_TITLE_SUGGESTIONS[state.sceneId]);
     onSaved();
   };
 
@@ -31,6 +33,11 @@ export function SaveGuidePanel({ onClose, onSaved }: SaveGuidePanelProps) {
             <p className="text-[11px] text-slate-500">共 {steps.length} 步，爸妈可在「已学指南」里一步步回放</p>
           </div>
         </div>
+
+        <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-orange-50 px-2 py-1.5 text-[11px] font-bold leading-snug text-elder-orange">
+          <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          保存时 AI 会把每一步提炼成「操作意图 + 目标特征」，不记死坐标，软件改版也能跟着回放。
+        </p>
 
         <label className="mt-2.5 block">
           <span className="text-[12px] font-bold text-slate-600">指南标题</span>
@@ -55,16 +62,18 @@ export function SaveGuidePanel({ onClose, onSaved }: SaveGuidePanelProps) {
           <button
             type="button"
             onClick={onClose}
-            className="h-[40px] flex-1 rounded-lg border border-slate-300 text-[13px] font-bold text-slate-600 hover:bg-slate-100"
+            disabled={busy}
+            className="h-[40px] flex-1 rounded-lg border border-slate-300 text-[13px] font-bold text-slate-600 hover:bg-slate-100 disabled:text-slate-300"
           >
             取消
           </button>
           <button
             type="button"
-            onClick={handleSave}
-            className="h-[40px] flex-1 rounded-lg bg-elder-orange text-[13px] font-extrabold text-white"
+            onClick={() => void handleSave()}
+            disabled={busy}
+            className="h-[40px] flex-1 rounded-lg bg-elder-orange text-[13px] font-extrabold text-white disabled:bg-orange-300"
           >
-            保存到爸妈手机
+            {busy ? 'AI 正在提炼步骤…' : '保存到爸妈手机'}
           </button>
         </div>
       </div>

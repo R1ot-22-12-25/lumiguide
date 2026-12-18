@@ -1,4 +1,5 @@
 import { useId, type CSSProperties } from 'react';
+import { Volume2 } from 'lucide-react';
 import type { Annotation } from '../types';
 import { edgePointToward } from '../utils/geometry';
 
@@ -53,7 +54,7 @@ function GuideBox({ annotation }: { annotation: Annotation }) {
   );
 }
 
-function GuideBubble({ annotation }: { annotation: Annotation }) {
+function GuideBubble({ annotation, onRead }: { annotation: Annotation; onRead?: (text: string) => void }) {
   const { tail } = annotation;
   const fromAbove = tail.y <= annotation.y + annotation.h / 2;
   // 定位交给外层：弹入动画的最后一帧会覆盖 transform，不能和 translate 写在同一个元素上
@@ -63,8 +64,18 @@ function GuideBubble({ annotation }: { annotation: Annotation }) {
   return (
     <div className="absolute inset-x-0 flex justify-center" style={style}>
       <div className="animate-pop-in max-w-[286px] rounded-2xl bg-guide px-4 py-3 text-[20px] font-bold leading-snug text-white shadow-xl">
-        {annotation.source === 'ai' && <span className="mb-1 block text-[14px] font-bold opacity-90">AI 助手</span>}
+        {annotation.badge && <span className="mb-1 block text-[14px] font-bold opacity-90">{annotation.badge}</span>}
         {annotation.message}
+        {onRead && (
+          <button
+            type="button"
+            onClick={() => onRead(annotation.message)}
+            className="pointer-events-auto mt-2 flex items-center gap-1 rounded-lg bg-white/20 px-2 py-1 text-[14px] font-bold active:bg-white/30"
+          >
+            <Volume2 className="h-4 w-4" />
+            点此朗读
+          </button>
+        )}
       </div>
     </div>
   );
@@ -72,11 +83,12 @@ function GuideBubble({ annotation }: { annotation: Annotation }) {
 
 interface AnnotationLayerProps {
   annotations: Annotation[];
-  tip: string | null;
+  /** 手动朗读气泡文字；子女端镜像里不传 */
+  onRead?: (text: string) => void;
 }
 
 /** 指引浮层：脉冲闪烁红框 + 跳动箭头 + 大号气泡文字。全部使用百分比坐标，不拦截父母的点击 */
-export function AnnotationLayer({ annotations, tip }: AnnotationLayerProps) {
+export function AnnotationLayer({ annotations, onRead }: AnnotationLayerProps) {
   const markerId = `guide-arrowhead-${useId().replace(/:/g, '')}`;
   return (
     <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
@@ -102,14 +114,8 @@ export function AnnotationLayer({ annotations, tip }: AnnotationLayerProps) {
         <GuideBox key={annotation.id} annotation={annotation} />
       ))}
       {annotations.map((annotation) => (
-        <GuideBubble key={annotation.id} annotation={annotation} />
+        <GuideBubble key={annotation.id} annotation={annotation} onRead={onRead} />
       ))}
-      {tip && (
-        <div className="animate-pop-in absolute inset-x-3 top-[40px] rounded-2xl bg-guide px-4 py-3 text-white shadow-xl">
-          <span className="block text-[14px] font-bold opacity-85">孩子的提示</span>
-          <span className="block text-[20px] font-bold leading-snug">{tip}</span>
-        </div>
-      )}
     </div>
   );
 }

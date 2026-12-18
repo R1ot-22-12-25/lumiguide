@@ -12,7 +12,7 @@ import {
   rectFromPoints,
   snapToZone,
 } from '../utils/geometry';
-import type { AnnotationKind, AnnotationTool, PercentRect, Point } from '../types';
+import type { AnnotationKind, AnnotationTool, PercentRect, Point, Zone } from '../types';
 import { ParentScreen } from './ParentScreen';
 import {
   CHILD_FOOTER_HEIGHT,
@@ -26,6 +26,8 @@ import { AnnotationToolbar } from './child/AnnotationToolbar';
 import { ChildAlertCard } from './child/ChildAlertCard';
 import { ChildStandby } from './child/ChildStandby';
 import { SaveGuidePanel } from './child/SaveGuidePanel';
+import { useCallMediaState } from './call/CallMediaProvider';
+import { VideoFloat } from './call/VideoFloat';
 
 /** 子女端画面是父母端屏幕的缩小镜像。标注用百分比坐标，缩小后红框位置依然精确对应 */
 const MIRROR_SCALE = CHILD_SCREEN_HEIGHT / PARENT_SCREEN_HEIGHT;
@@ -35,14 +37,28 @@ const MIRROR_HEIGHT = CHILD_SCREEN_HEIGHT;
 const DRAG_THRESHOLD = 3;
 
 export function ChildPhone() {
-  const { state, setCallState, addAnnotation, sendVoiceMessage, removeAnnotation, clearAnnotations } = useGuide();
+  const {
+    state,
+    setCallState,
+    addAnnotation,
+    sendVoiceMessage,
+    removeAnnotation,
+    clearAnnotations,
+    guardScreen,
+    toggleMic,
+    toggleVideo,
+    setSpeechOn,
+  } = useGuide();
   const [tool, setTool] = useState<AnnotationTool>('point');
   const [draft, setDraft] = useState('');
   const [drag, setDrag] = useState<{ from: Point; to: Point } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [tipOpen, setTipOpen] = useState(false);
+  const [previewCollapsed, setPreviewCollapsed] = useState(false);
   const screenRef = useRef<HTMLDivElement>(null);
   const { targets, privacy } = useZoneRects(screenRef);
+  const call = useCallMediaState();
 
   useEffect(() => {
     if (!notice) return;
@@ -53,16 +69,26 @@ export function ChildPhone() {
   const toPercent = (event: PointerEvent<HTMLDivElement>) =>
     pointerToPercent(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect());
 
-  const commit = (kind: AnnotationKind, rect: PercentRect) => {
-    if (privacy.some((zone) => intersects(rect, zone))) {
+  const commit = (kind: AnnotationKind, rect: PercentRect, zone: Zone | null) => {
+    if (privacy.some((item) => intersects(rect, item))) {
       setNotice('隐私区域已脱敏，无法标注');
       return;
     }
     const message = draft.trim() || DEFAULT_GUIDE_MESSAGE;
     // 画面上有密码、验证码等脱敏区域，或提示语里带敏感词时，这一步不录进爸妈指南
     const sensitive = privacy.length > 0 || containsSensitiveWords(message);
-    addAnnotation({ kind, rect, tail: defaultTail(rect), message, sensitive });
+    addAnnotation({
+      kind,
+      rect,
+      tail: defaultTail(rect),
+      message,
+      sensitive,
+      zoneId: zone?.id ?? null,
+      zoneLabel: zone?.label ?? null,
+    });
     if (sensitive) setNotice('这一步涉及密码/验证码，不会存进爸妈指南');
+    // 这一步落在疑似诈骗页面上时，给父母盖上反诈红灯提醒
+    void guardScreen(targets);
   };
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
@@ -83,10 +109,11 @@ export function ChildPhone() {
     setDrag(null);
     const dragged = Math.abs(to.x - drag.from.x) > DRAG_THRESHOLD || Math.abs(to.y - drag.from.y) > DRAG_THRESHOLD;
     if (tool === 'arrow' && dragged) {
-      commit('arrow', rectFromPoints(drag.from, to));
+      commit('arrow', rectFromPoints(drag.from, to), null);
       return;
     }
-    commit(tool, snapToZone(to, targets) ?? boxAround(to));
+    const zone = snapToZone(to, targets);
+    commit(tool, zone ?? boxAround(to), zone);
   };
 
   const handleSend = () => {
@@ -154,7 +181,15 @@ export function ChildPhone() {
           shieldOn={privacy.length > 0}
           recordedCount={state.recorded.length}
           onOpenSave={() => setSaving(true)}
+          micOn={state.micOn}
+          videoOn={state.videoOn}
+          speechOn={state.speechOn}
+          onMic={toggleMic}
+          onVideo={toggleVideo}
+          onSpeech={() => setSpeechOn(!state.speechOn)}
           onHangUp={() => setCallState('idle')}
+          tipOpen={tipOpen}
+          onToggleTip={() => setTipOpen((open) => !open)}
         />
       }
     >
@@ -191,10 +226,29 @@ export function ChildPhone() {
           </div>
         </div>
 
+        {/* 子女端顶部的小窗预览 + 对方通话状态 */}
+        <VideoFloat
+          size="sm"
+          stream={call.stream}
+          simulated={call.simulated}
+          name="我"
+          seconds={call.seconds}
+          micOn={state.micOn}
+          videoOn={state.videoOn}
+          collapsed={previewCollapsed}
+          onToggle={() => setPreviewCollapsed((collapsed) => !collapsed)}
+          className="left-1 top-2"
+        />
+        {!previewCollapsed && (
+          <p className="pointer-events-none absolute left-1 top-[86px] z-30 w-[58px] text-center text-[10px] font-bold leading-tight text-white/90">
+            妈妈通话中
+          </p>
+        )}
+
         {privacy.length > 0 && (
           <div
             key={state.sceneId}
-            className="animate-pop-in pointer-events-none absolute left-2 right-2 top-[46px] z-20 flex items-center gap-2 rounded-xl bg-violet-600 px-3 py-2 text-white shadow-lg"
+            className="animate-pop-in pointer-events-none absolute left-[66px] right-2 top-[46px] z-20 flex items-center gap-2 rounded-xl bg-violet-600 px-3 py-2 text-white shadow-lg"
           >
             <ShieldCheck className="h-5 w-5 shrink-0" />
             <p className="text-[12px] font-bold leading-snug">

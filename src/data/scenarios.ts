@@ -14,9 +14,6 @@ export const QUICK_PHRASES = [
 
 export const DEFAULT_GUIDE_MESSAGE = '点这个闪红框的地方';
 
-/** 父母端「拍屏问 AI」的 3 个适老化快捷问题 */
-export const AI_QUICK_QUESTIONS = ['这个弹窗能点吗？', '下一步该点哪里？', '这是不是诈骗？'];
-
 /** 子女保存指南时按当前场景给出的标题建议 */
 export const GUIDE_TITLE_SUGGESTIONS: Record<SceneId, string> = {
   hospital: '手机挂号缴费怎么点',
