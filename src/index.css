@@ -9,6 +9,12 @@
     height: 100%;
   }
 
+  /* 手机上不误触发双指缩放与双击缩放（iOS 会忽略 viewport 的 user-scalable=no，这里再兜一层） */
+  html,
+  body {
+    touch-action: pan-x pan-y;
+  }
+
   body {
     background-color: #FFFBF5;
     -webkit-tap-highlight-color: transparent;

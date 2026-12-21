@@ -33,11 +33,17 @@ import { VideoFloat } from './call/VideoFloat';
 
 /** 另一位长辈也打来了：柔和的排队提示，点一下就切过去，不打断当前通话 */
 function ElderQueueBar() {
-  const { queuedElders, switchToElder } = useRoomSync();
+  const { queuedElders, switchToElder, link, mobile, desktopForced } = useRoomSync();
   if (queuedElders.length === 0) return null;
   const [next, ...rest] = queuedElders;
+  // 真机全屏时左上角有设置入口：提示条整体右移，别压住它
+  const native = !desktopForced && (link !== null || mobile);
   return (
-    <div className="absolute left-2 right-[76px] top-2 z-30 flex items-center gap-2 rounded-2xl bg-amber-50/95 px-2.5 py-2 shadow-lg ring-1 ring-amber-200">
+    <div
+      className={`absolute right-[76px] top-2 z-30 flex items-center gap-2 rounded-2xl bg-amber-50/95 px-2.5 py-2 shadow-lg ring-1 ring-amber-200 ${
+        native ? 'left-9' : 'left-2'
+      }`}
+    >
       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-500 text-[13px] font-extrabold text-white">
         {next.slice(0, 1)}
       </span>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, type PointerEvent } from 'react';
 import { BatteryFull, Signal, Wifi } from 'lucide-react';
+import { useRoomSync } from '../hooks/useRoomSync';
 import { useZoneRects } from '../hooks/useZoneRects';
 import { useGuide } from '../store/useGuideStore';
 import { pointerToPercent } from '../utils/geometry';
@@ -47,6 +48,10 @@ export function ParentScreen({ mode }: ParentScreenProps) {
     setPopupRedesigned,
   } = useGuide();
   const device = mode === 'device';
+  const { link, mobile, desktopForced } = useRoomSync();
+  // 真机全屏（手机浏览器或带角色参数的单机联机）时系统自带状态栏：隐藏 9:41 假状态栏，只留干净的顶部安全区，
+  // 左上角的设置入口不再压在任何文字上。两端同时隐藏，百分比坐标依旧精确对应
+  const native = !desktopForced && (link !== null || mobile);
   const screenRef = useRef<HTMLDivElement>(null);
   const { targets } = useZoneRects(screenRef);
   const zonesRef = useRef(targets);
@@ -93,8 +98,8 @@ export function ParentScreen({ mode }: ParentScreenProps) {
       className={`relative h-full w-full overflow-hidden bg-elder-bg ${device ? '' : 'pointer-events-none'}`}
       onPointerDown={device ? handlePointerDown : undefined}
     >
-      <StatusBar />
-      <div className="h-[calc(100%-28px)]">
+      {!native && <StatusBar />}
+      <div className={native ? 'h-full pt-2' : 'h-[calc(100%-28px)]'}>
         {state.parentScreen === 'home' && <HomeScreen />}
         {state.parentScreen === 'guidebook' && <GuidebookScreen />}
         {state.parentScreen === 'scenario' && (
@@ -112,7 +117,7 @@ export function ParentScreen({ mode }: ParentScreenProps) {
       <AnnotationLayer annotations={state.annotations} onRead={device ? readAloud : undefined} />
       <FraudShield zones={targets} />
       {tip && <TextTipBubble text={tip} top={playback ? 54 : 36} onRead={device ? () => readAloud(tip) : undefined} />}
-      <PlaybackOverlay mode={mode} />
+      <PlaybackOverlay mode={mode} native={native} />
       {state.toast && (
         <p className="animate-pop-in pointer-events-none absolute inset-x-6 bottom-4 z-50 rounded-2xl bg-stone-900/90 px-3 py-2 text-center text-[16px] font-bold text-white shadow-lg">
           {state.toast}

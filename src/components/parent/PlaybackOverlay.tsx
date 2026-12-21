@@ -2,7 +2,7 @@ import { PartyPopper, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import { useGuide } from '../../store/useGuideStore';
 
 /** 父母端指南回放浮层：顶部进度条 + 朗读开关 + AI 定位提示 + 全部走完后的鼓励卡 */
-export function PlaybackOverlay({ mode }: { mode: 'device' | 'mirror' }) {
+export function PlaybackOverlay({ mode, native = false }: { mode: 'device' | 'mirror'; native?: boolean }) {
   const { state, startPlayback, exitPlayback, setSpeechOn } = useGuide();
   const playback = state.playback;
   const guide = state.guides.find((item) => item.id === playback?.guideId);
@@ -42,7 +42,12 @@ export function PlaybackOverlay({ mode }: { mode: 'device' | 'mirror' }) {
 
   return (
     <>
-      <div className="absolute inset-x-0 top-0 z-40 flex h-[46px] items-center gap-2 bg-stone-900/95 px-3 text-white">
+      {/* 真机全屏时左上角有设置入口：进度条左侧留出空位，步骤文字不被压住 */}
+      <div
+        className={`absolute inset-x-0 top-0 z-40 flex h-[46px] items-center gap-2 bg-stone-900/95 pr-3 text-white ${
+          native ? 'pl-10' : 'pl-3'
+        }`}
+      >
         <span className="shrink-0 text-[18px] font-extrabold">
           第 {playback.stepIndex + 1} 步 / 共 {guide.steps.length} 步
         </span>
