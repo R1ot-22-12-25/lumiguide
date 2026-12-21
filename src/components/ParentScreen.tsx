@@ -110,13 +110,15 @@ export function ParentScreen({ mode }: ParentScreenProps) {
             update={updateScene}
             onExit={() => setParentScreen('home')}
             redesigned={state.popupRedesigned}
-            onToggleRedesigned={() => setPopupRedesigned(!state.popupRedesigned)}
+            // 桌面端顶部栏已有「模拟 App 改版」开关，手机画面里不再重复；单机 / 移动端没有顶部栏时才保留
+            onToggleRedesigned={native ? () => setPopupRedesigned(!state.popupRedesigned) : undefined}
           />
         )}
       </div>
       <AnnotationLayer annotations={state.annotations} onRead={device ? readAloud : undefined} />
-      <FraudShield zones={targets} />
-      {tip && <TextTipBubble text={tip} top={playback ? 54 : 36} onRead={device ? () => readAloud(tip) : undefined} />}
+      {/* 回放期间提示层三合一：反诈大卡和文字气泡都交给顶部紧凑指引条，底下的真实画面保持干净、可直接点 */}
+      {!playback && <FraudShield zones={targets} />}
+      {tip && !playback && <TextTipBubble text={tip} top={36} onRead={device ? () => readAloud(tip) : undefined} />}
       <PlaybackOverlay mode={mode} native={native} />
       {state.toast && (
         <p className="animate-pop-in pointer-events-none absolute inset-x-6 bottom-4 z-50 rounded-2xl bg-stone-900/90 px-3 py-2 text-center text-[16px] font-bold text-white shadow-lg">

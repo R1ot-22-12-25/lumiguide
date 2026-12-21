@@ -285,12 +285,14 @@ function matchZone(request: LocateRequest): Zone | null {
   let best: { zone: Zone; score: number } | null = null;
   for (const zone of request.zones) {
     const target = `${zone.label} ${zone.id}`;
-    let score = 0;
+    let ruleScore = 0;
     for (const rule of LOCATE_RULES) {
-      if (rule.intent.test(text) && rule.zone.test(target)) score += rule.weight;
+      if (rule.intent.test(text) && rule.zone.test(target)) ruleScore += rule.weight;
     }
     // 提示语或目标特征里直接出现了按钮名称
-    if (zone.label && (text.includes(zone.label) || zone.label.includes(request.step.intent))) score += 5;
+    const mentioned = Boolean(zone.label) && (text.includes(zone.label) || zone.label.includes(request.step.intent));
+    // 语义规则命中优先于「名字被提到」：提示语里否定提到的按钮（千万别点「立即领取」）不能盖过真正的目标
+    const score = ruleScore * 10 + (mentioned ? 5 : 0);
     if (score > 0 && (!best || score > best.score)) best = { zone, score };
   }
   return best?.zone ?? null;

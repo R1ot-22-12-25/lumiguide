@@ -1,4 +1,4 @@
-import { useId, type CSSProperties } from 'react';
+import { useId, type CSSProperties, type ReactNode } from 'react';
 import { Volume2 } from 'lucide-react';
 import type { Annotation } from '../types';
 import { edgePointToward } from '../utils/geometry';
@@ -7,6 +7,14 @@ import { edgePointToward } from '../utils/geometry';
 const UNIT_X = 3.4;
 const UNIT_Y = 6.9;
 const BOUNCE = 10;
+/** 顶部进度条 + 指引条约占屏幕高度的 18%，加上胶囊自身高度：红框顶部高于这个比例时胶囊不往上放 */
+const TOP_LIMIT = 25;
+/** 胶囊自身宽度约 17%：放到红框左侧时左边要留够位置 */
+const LEFT_ROOM = 20;
+/** 放到红框下方时，底部要留够位置 */
+const BOTTOM_ROOM = 92;
+/** 红框右边缘超过这个比例就算靠右：胶囊改放左侧，避免被屏幕右边缘裁掉 */
+const RIGHT_LIMIT = 72;
 
 function GuideArrow({ annotation, markerId }: { annotation: Annotation; markerId: string }) {
   const { tail } = annotation;
@@ -38,10 +46,10 @@ function GuideArrow({ annotation, markerId }: { annotation: Annotation; markerId
   );
 }
 
-function GuideBox({ annotation }: { annotation: Annotation }) {
+function GuideBox({ annotation, children }: { annotation: Annotation; children?: ReactNode }) {
   return (
     <div
-      className="animate-guide-blink absolute rounded-[10px] border-[4px] border-guide bg-guide/10"
+      className="absolute"
       style={{
         left: `${annotation.x}%`,
         top: `${annotation.y}%`,
@@ -49,8 +57,48 @@ function GuideBox({ annotation }: { annotation: Annotation }) {
         height: `${annotation.h}%`,
       }}
     >
-      <span className="animate-guide-ring absolute inset-0 rounded-[10px] border-[4px] border-guide" />
+      <div className="animate-guide-blink absolute inset-0 rounded-[10px] border-[4px] border-guide bg-guide/10">
+        <span className="animate-guide-ring absolute inset-0 rounded-[10px] border-[4px] border-guide" />
+      </div>
+      {children}
     </div>
+  );
+}
+
+/**
+ * 回放模式的极短胶囊：只说「点这里」，完整说明在顶部指引条里。
+ * 靠上的红框放下方、靠右的红框放左侧，箭头从上方来时也放下方：
+ * 不压顶部指引条、不压红框、不被屏幕边缘裁掉。
+ */
+function GuideCapsule({ annotation }: { annotation: Annotation }) {
+  const center = annotation.x + annotation.w / 2;
+  const nearTop = annotation.y < TOP_LIMIT;
+  const nearRight = annotation.x + annotation.w > RIGHT_LIMIT;
+  const roomLeft = annotation.x > LEFT_ROOM;
+  const roomBelow = annotation.y + annotation.h < BOTTOM_ROOM;
+  const arrowFromAbove = annotation.tail.y <= annotation.y + annotation.h / 2;
+  const side = nearTop
+    ? roomBelow || !roomLeft
+      ? 'below'
+      : 'left'
+    : nearRight && roomLeft
+      ? 'left'
+      : arrowFromAbove && roomBelow
+        ? 'below'
+        : 'above';
+  const align = center > 70 ? 'right-0' : center < 30 ? 'left-0' : 'left-1/2 -translate-x-1/2';
+  const position =
+    side === 'below'
+      ? `top-full mt-1.5 ${align}`
+      : side === 'left'
+        ? 'right-full top-1/2 mr-1.5 -translate-y-1/2'
+        : `bottom-full mb-1.5 ${align}`;
+  return (
+    <span
+      className={`absolute whitespace-nowrap rounded-full bg-guide px-2 py-0.5 text-[13px] font-extrabold leading-tight text-white shadow-md ${position}`}
+    >
+      点这里
+    </span>
   );
 }
 
@@ -87,7 +135,10 @@ interface AnnotationLayerProps {
   onRead?: (text: string) => void;
 }
 
-/** 指引浮层：脉冲闪烁红框 + 跳动箭头 + 大号气泡文字。全部使用百分比坐标，不拦截父母的点击 */
+/**
+ * 指引浮层：脉冲闪烁红框 + 跳动箭头 + 文字。子女手动标注带大号气泡；
+ * 指南回放（source === 'guide'）不重复渲染气泡，只留一个「点这里」胶囊。全部使用百分比坐标，不拦截父母的点击
+ */
 export function AnnotationLayer({ annotations, onRead }: AnnotationLayerProps) {
   const markerId = `guide-arrowhead-${useId().replace(/:/g, '')}`;
   return (
@@ -111,11 +162,15 @@ export function AnnotationLayer({ annotations, onRead }: AnnotationLayerProps) {
         ))}
       </svg>
       {annotations.map((annotation) => (
-        <GuideBox key={annotation.id} annotation={annotation} />
+        <GuideBox key={annotation.id} annotation={annotation}>
+          {annotation.source === 'guide' && <GuideCapsule annotation={annotation} />}
+        </GuideBox>
       ))}
-      {annotations.map((annotation) => (
-        <GuideBubble key={annotation.id} annotation={annotation} onRead={onRead} />
-      ))}
+      {annotations
+        .filter((annotation) => annotation.source !== 'guide')
+        .map((annotation) => (
+          <GuideBubble key={annotation.id} annotation={annotation} onRead={onRead} />
+        ))}
     </div>
   );
 }
