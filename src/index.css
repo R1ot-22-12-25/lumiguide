@@ -102,6 +102,22 @@
   }
 }
 
+/* NFC 一碰直呼：温暖的脉冲波纹 */
+@keyframes nfc-pulse {
+  0% {
+    opacity: 0.8;
+    transform: scale(0.6);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.3);
+  }
+}
+
+.animate-nfc-pulse {
+  animation: nfc-pulse 1.2s ease-out infinite;
+}
+
 /* 通话演示画面：麦克风声波 */
 @keyframes mic-wave {
   0%,

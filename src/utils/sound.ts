@@ -38,3 +38,12 @@ export function playGentle(): void {
   if (!ctx) return;
   tone(ctx, 261.63, ctx.currentTime, 0.2, 'sine', 0.12);
 }
+
+/** 长辈来电时的一声温和提示音 */
+export function playRing(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  tone(ctx, 659.25, now, 0.35, 'sine', 0.14);
+  tone(ctx, 880, now + 0.22, 0.5, 'sine', 0.12);
+}

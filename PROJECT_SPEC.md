@@ -2,7 +2,7 @@
 
 > 异地子女教父母用手机的实时悬浮指引 + AI 语义化记录与自适应回放指南
 > 参赛赛道：AI 创造力大赛 · 社会公益赛道
-> 当前进度：第 2.5 阶段（AI 语义指南录制 / 自适应回放 + 微信式可选视频通话；纯前端，无后端）
+> 当前进度：第 3 阶段（真机跨设备联机（零后端 WebRTC，1 个子女总机 ↔ 多位长辈分机）/ 亲情白名单配对 / 多长辈 NFC 贴纸 / 真机全屏适配；桌面「同屏双机演示模式」保持零改动可用）
 
 ## 1. 技术栈
 
@@ -14,9 +14,11 @@
 | 图标 | lucide-react | 统一线性图标，不使用 emoji 充当图标 |
 | 语音播报 | 浏览器原生 `window.speechSynthesis` | 中文（`zh-CN`）、语速 `0.9`，可随时开关 |
 | 通话媒体 | 浏览器原生 `navigator.mediaDevices.getUserMedia` | 拿不到设备或被拒绝时自动降级为演示模拟画面 |
+| 跨设备联机 | `peerjs` | 只用公有云 PeerServer 做信令，状态与音视频走浏览器点对点通道，零后端 |
+| 配对二维码 | `qrcode` | 纯前端生成子女端扫码链接 |
 | 音效 | Web Audio API 合成 | 零外部音频资源依赖 |
 
-第 1、2、2.5 阶段都不引入后端、数据库、第三方状态库或 UI 组件库。状态同步在本机内存中完成（见 §5），后续阶段可将同一份状态迁移到 WebRTC / WebSocket 通道。AI 能力由 `src/utils/aiVision.ts` 直接调用兼容 OpenAI Chat Completions 的视觉模型接口；未配置接口时自动使用本地语义规则，零配置也能完整演示、绝不报错。
+第 1、2、2.5、3 阶段都不引入后端、数据库、第三方状态库或 UI 组件库。单机演示时状态同步在本机内存中完成（见 §5）；真机联机时同一份状态通过 WebRTC 数据通道同步（见 §9）。AI 能力由 `src/utils/aiVision.ts` 直接调用兼容 OpenAI Chat Completions 的视觉模型接口；未配置接口时自动使用本地语义规则，零配置也能完整演示、绝不报错。
 
 ## 2. 目录与模块划分
 
@@ -37,8 +39,14 @@ src/
   utils/geometry.ts            百分比坐标换算、吸附、命中、箭头端点计算
   utils/sound.ts               正向鼓励音效（Web Audio 合成）
   utils/aiVision.ts            AI 语义提炼 / 语义定位 / 反诈判断：真实大模型 + 本地规则兜底 + 接口配置存取
+  utils/urlParams.ts           联机 / NFC 链接参数的解析与生成、房间号与口令、长辈列表的本机持久化
+  utils/peerSync.ts            PeerJS 数据通道 + 音视频通道 + 亲情口令握手校验 + 多长辈排队 + 截图压缩
+  hooks/useRoomSync.ts         把联机状态桥接到 useGuideStore（差异广播、远端快照、防回声、长辈排队切换）
   components/
-    TopBar.tsx                 标题栏 + 场景切换 + 上传截图 + 视图模式 + 「模拟 App 改版」开关 + AI 设置入口
+    TopBar.tsx                 标题栏 + 场景切换 + 上传截图 + 视图模式 + 「模拟 App 改版」开关 + 「真机联机 / NFC」+ AI 设置入口
+    PairingModal.tsx           配对与配置弹窗：房间号 / 口令、子女端统一入口、长辈专属 NFC 贴纸列表、模拟碰一碰、安全说明
+    FullscreenStage.tsx        真机全屏舞台：只显示链接指定的一端 + 角落的低调设置入口
+    RoomSyncLayer.tsx          联机浮层：顶部状态胶囊 + NFC 唤醒提示条 + 拦截未授权访问提示
     AiSettingsDrawer.tsx       AI 视觉模型设置抽屉（只写本机 localStorage）
     PhoneFrame.tsx             手机外壳与屏幕容器（两台手机共用，含逻辑尺寸常量）
     ParentPhone.tsx            父母端手机：屏幕 + 反馈浮层 + 回放「重听 / 下一步」+ 通话圆形控制栏
@@ -79,7 +87,8 @@ src/
 - 场景界面只读取 `scene` 状态并通过 `update(patch)` 上报变更，不感知指引逻辑；`redesigned` / `onToggleRedesigned` 是唯一的演示开关入参。
 - 父母端手机与子女端镜像渲染的是同一个 `ParentScreen`、读取同一份状态，因此任何一端的操作都会立刻反映到另一端。
 - AI 请求只由 `useGuideStore` 的 `saveGuide` / `locatePlaybackStep` / `guardScreen` 发起，组件不直接调用 `aiVision`；接口配置只由 `AiSettingsDrawer` 与 `.env.local` 提供。
-- 通话媒体只由 `useCallMedia` 申请一次，`CallMediaProvider` 把结果分发给两台手机。
+- 通话媒体只由 `useCallMedia` 申请一次，`CallMediaProvider` 把结果分发给两台手机；真机联机时再由它把本机流交给 `useRoomSync`、把对方流分发给小窗。
+- 联机逻辑只允许出现在 `utils/urlParams.ts`、`utils/peerSync.ts`、`hooks/useRoomSync.ts` 与 `components/PairingModal.tsx`；`App.tsx` 与 `useGuideStore.tsx` 只保留组装与一个通用的 `applyRemote` 入口。
 
 ## 3. 设计规范
 
@@ -289,11 +298,63 @@ interface Playback {
 - 三项都为空时为演示模式；抽屉底部会显示当前是「演示模式」还是「已接入某模型」。
 - 三个 AI 入口共用同一份配置：`summarizeGuideSteps`（语义提炼）、`locateGuideStep`（语义定位）、`detectScreenRisk`（反诈判断）。
 
-## 9. 后续阶段（不在当前范围）
-- 跨设备真实同步（WebRTC 信令 / WebSocket 房间）与真实音视频通道
-- 语音指令转标注、指南云端同步与分享、诈骗号码库联动
+## 9. 第 3 阶段：真机双机联机（零后端 WebRTC）+ 亲情白名单 + NFC 一碰直呼
 
-## 10. 代码规范
+桌面端默认的「同屏双机演示模式」完全不变：不带参数打开时仍是两台仿真手机 + 顶栏。
+本阶段只在其之上增加「带参数打开的真机模式」。
+
+### 9.1 URL 参数
+
+| 链接 | 作用 |
+| --- | --- |
+| `?mode=parent&room=HOME01&pin=2580&nfc=1&elder=大姨` | 长辈端专属链接，可写入该长辈的 NFC 贴纸：进入后先播放约 1.2 秒的温暖脉冲提示条「已通过 NFC 贴纸唤醒指路灯，正在呼叫孩子…」，随后自动 `callState = 'ringing'` 并连接对应房间；`elder` 决定这台设备的身份称呼 |
+| `?mode=child&room=HOME01&pin=2580` | 子女端统一接听入口：一个链接接听全家所有长辈的求助 |
+| 不带参数 | 桌面「同屏双机演示模式」，行为与第 2.5 阶段一致 |
+
+`room` 为 4–12 位字母数字（自动生成时 6 位），`pin` 为 4 位数字，`elder` 最多 8 个字（缺省为「妈妈」）；参数缺失或不合法时按桌面模式打开。
+房间号与口令由 `utils/urlParams.ts` 生成并记在本机 `localStorage`（键 `zhilu-link-config-v1`），长辈列表记在键 `zhilu-elders-v1`（预置妈妈 / 爸爸 / 爷爷 / 奶奶 / 外公 / 外婆，可自定义增删）。
+
+### 9.2 联机协议（`utils/peerSync.ts`）
+
+拓扑是「1 个子女总机 ↔ 多位长辈分机」。
+
+- **角色与防冲突**：子女端注册固定总机 ID `lumiguide-${room}-child`（组件卸载时 `peer.destroy()`；开发期 StrictMode 偶发 `unavailable-id` 时延迟 600ms 重试一次，仍被占用则提示「家庭总机已被另一台子女端占用」）；每台长辈端用 `lumiguide-${room}-elder-${随机后缀}` 主动连接总机。**长辈端先于子女端打开也无所谓**：连不上时每 2.5 秒持续静默重试（连接 5 秒没打开同样按失败重试，永不放弃），顶部显示「等待孩子上线接听…」，直到子女端上线并握手成功。
+- **亲情强白名单**：连接建立后长辈端发送 `{ type: 'HELLO', pin, elderName }`，子女端核对口令。校验通过才回 `WELCOME`、把 `activeElderName` 更新为发来呼叫的 `elderName` 并允许远程指引；不匹配则回 `AUTH_FAIL` 并立即断开，界面弹出「已拦截未授权访问：亲情口令不匹配」。未通过校验的设备不会收到任何状态，也不会接通音视频。
+- **握手瞬间强制快照**：收到 `WELCOME` 的瞬间，长辈端立即发一条 `SYNC_SNAPSHOT`（完整状态，含 `activeElderName`）；子女端收到后立刻应用并弹出来电卡片与提示音。**防反向覆盖**：子女端在收到这条快照之前不广播本机状态，绝不会用本地初始的 `callState: 'idle'` 覆盖掉长辈端的 `ringing`。
+- **多长辈排队与切换**：子女端同时接受多台长辈接入，但只有当前通话的那台驱动状态；其他长辈排队，子女端顶部给出柔和提示条（如「外婆也打来了，正在排队」+「先接外婆」）。切换时子女端向对方发 `{ type: 'PULL' }`，由对方把当前画面状态整份推过来，避免状态错乱；当前长辈断开时自动切到队首。
+- **状态同步**：通过 DataConnection 同步 `parentScreen`、`sceneId`、`scene`、`callState`、`callStartedAt`、`annotations`、`tip`、`feedback`、`speechOn`、`lastSpoken` / `speechForce`、`childAlerts`、`recorded`、`guides`、`screenshotUrl`、`playback`、`fraud`、`popupRedesigned`。麦克风、摄像头、视图模式、朗读计数、当前长辈称呼各管各的，不进快照。
+- **防回声**：`useRoomSync` 维护「两端已一致的快照」，本机只广播与它的差异字段；收到远端状态时先记下合并结果再 `applyRemote`（来源标记为远端），因此绝不会反向广播回去。子女端作为镜像不反向广播长辈屏幕字段（`scene` / `parentScreen` / `sceneId` / `feedback` / `playback` / `popupRedesigned`），避免倒计时等状态来回打架。
+- **截图压缩**：上传的真实截图在同步前用 `<canvas>` 压到最大宽 `640px`、JPEG 质量 `0.7`，仍超过 80KB 时继续降质量；所有消息分片发送，避免数据通道 `message-too-big` 断连。
+- **真实音视频**：通话接通且开启视频或麦克风时，用 `peer.call` 与当前通话的那台设备互传真实流并渲染到对方的 `VideoFloat` 小窗；权限被拒或媒体通道失败时自动降级为已有的演示模拟画面，红框指引与文字/语音提示不受影响。
+- **连接状态胶囊**：顶部显示「已安全连接至亲属设备」「等待长辈碰一碰上线…」「等待子女端上线…」「重连中…」等。
+
+### 9.3 配对与配置弹窗（`components/PairingModal.tsx`）
+
+顶部栏「真机联机 / NFC」按钮打开（弹窗与 AI 设置弹窗都用 `createPortal` 渲染到 `document.body`，居中显示、内部滚动、点遮罩或右上角关闭）：
+
+- 1 个家庭房间号 + 1 个 4 位亲情口令（自动生成或自定义）；
+- 子女端统一接听入口：二维码 + 一键复制；
+- **长辈专属 NFC 贴纸列表**：预置 6 位常用亲属，可增删任意称呼；选中某位长辈即生成其专属链接（含 `nfc=1&elder=称呼`）、专属二维码、「模拟 [称呼] 碰一碰」演示按钮（关闭弹窗并以该长辈身份触发唤醒呼叫）与 3 步 NFC 写入说明；
+- 亲情白名单安全说明。
+
+### 9.4 来电身份与全界面动态称呼
+
+`useGuideStore` 的 `activeElderName`（默认「妈妈」，URL 带 `elder` 时自动读取，子女端在握手时更新）驱动全界面称呼：左侧手机标签「长辈端 · {称呼}的手机」、子女端来电提醒「{称呼} 正在呼叫你指路」（带头像徽章）、子女端视频浮窗名称、长辈端反诈一键通知的「{称呼}遇到疑似诈骗弹窗」以及子女端快捷语称呼。
+
+### 9.5 真机全屏自适应
+
+URL 指定了 `mode=parent` / `mode=child`，或在真实手机浏览器（视口宽度 `< 768px`）打开时，隐藏仿真手机外壳与桌面顶栏，并且**不按屏幕宽度无限放大手机界面**：
+
+- 宽屏（`>= 768px`）打开单机链接：在 `#FFFBF5` 背景里水平居中渲染一个标准手机尺寸容器（`max-w-[420px] w-full`、`h-[100dvh] max-h-[860px]`、圆角 + 阴影），字体、图标、按钮比例正常；
+- 真机（`< 768px`）：无边框铺满 `w-full h-[100dvh]`，内部 `flex flex-col`：顶部状态胶囊 + 中间 `flex-1 min-h-0 overflow-y-auto` 可滚动内容区 + 底部固定控制栏，按钮和来电卡片不会被裁在屏幕外；
+- 内部确需等比缩放的只有子女端镜像，倍率同时受宽高约束并封顶：`Math.min(宽比例, 高比例, 1.15)`；
+- 屏幕左上角保留一个极低调的设置入口：查看连接状态、打开「真机联机 / NFC」配置、切换父母端 / 子女端、切回桌面演示模式。
+
+## 10. 后续阶段（不在当前范围）
+- 语音指令转标注、指南云端同步与分享、诈骗号码库联动
+- 自建 PeerServer / TURN 中继，提升弱网与跨运营商的连通率
+
+## 11. 代码规范
 - 组件单一职责，`App.tsx` 不写业务逻辑；不使用 `any`。
 - 注释只在逻辑不自明处书写，不为未变更代码补注释。
 - 不创建多余抽象：一次性操作不封装工具函数；新增视频浮窗等组件放入 `src/components/call/`，控制单文件体积。

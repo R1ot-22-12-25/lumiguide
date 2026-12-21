@@ -12,6 +12,7 @@ import { initialSceneState } from '../data/scenarios';
 import { containsSensitiveWords, loadGuides, persistGuides } from '../data/savedGuides';
 import { detectScreenRisk, locateGuideStep, summarizeGuideSteps, type RiskResult } from '../utils/aiVision';
 import { containsPoint, defaultTail } from '../utils/geometry';
+import { parseLinkParams } from '../utils/urlParams';
 import { playGentle, playSuccess } from '../utils/sound';
 import type {
   Annotation,
@@ -29,6 +30,7 @@ import type {
   SavedGuide,
   SceneId,
   SceneState,
+  SyncPatch,
   ViewMode,
   Zone,
 } from '../types';
@@ -40,6 +42,8 @@ import type {
  */
 export interface GuideState {
   viewMode: ViewMode;
+  /** 当前求助的长辈称呼：界面上的称呼、子女端来电提醒都跟着它走 */
+  activeElderName: string;
   sceneId: SceneId;
   parentScreen: ParentScreen;
   callState: CallState;
@@ -125,13 +129,16 @@ type Action =
   | { type: 'setSpeechOn'; on: boolean }
   | { type: 'toast'; text: string }
   | { type: 'clearToast' }
-  | { type: 'setPopupRedesigned'; on: boolean };
+  | { type: 'setPopupRedesigned'; on: boolean }
+  | { type: 'setActiveElderName'; name: string }
+  | { type: 'applyRemote'; patch: SyncPatch };
 
 /** 切换画面、离开页面时，反诈浮层都要跟着收起 */
 const OVERLAY_IDLE = { fraud: null } as const;
 
 const initialState: GuideState = {
   viewMode: 'dual',
+  activeElderName: parseLinkParams()?.elder ?? '妈妈',
   sceneId: 'hospital',
   parentScreen: 'home',
   callState: 'idle',
@@ -423,8 +430,19 @@ function reducer(state: GuideState, action: Action): GuideState {
       return { ...state, toast: action.text };
     case 'clearToast':
       return { ...state, toast: null };
+    case 'setActiveElderName':
+      return { ...state, activeElderName: action.name };
     case 'setPopupRedesigned':
       return { ...state, popupRedesigned: action.on };
+    case 'applyRemote': {
+      // 真机联机：远端设备同步过来的状态快照，整份覆盖对应字段
+      const next = { ...state, ...action.patch };
+      // 远端发来的提示语要在本机重新触发一次朗读：两端朗读计数各自累加，不能直接沿用远端的值
+      if (action.patch.lastSpoken !== undefined && action.patch.lastSpoken !== state.lastSpoken) {
+        next.speechTick = state.speechTick + 1;
+      }
+      return next;
+    }
   }
 }
 
@@ -483,6 +501,10 @@ interface GuideContextValue {
   toggleVideo: () => void;
   setSpeechOn: (on: boolean) => void;
   setPopupRedesigned: (on: boolean) => void;
+  /** 切换当前求助的长辈身份（子女端在握手时自动更新） */
+  setActiveElderName: (name: string) => void;
+  /** 真机联机：应用远端设备同步过来的状态快照（来源标记为远端，不会再反向广播） */
+  applyRemote: (patch: SyncPatch) => void;
 }
 
 const GuideContext = createContext<GuideContextValue | null>(null);
@@ -571,16 +593,19 @@ export function GuideProvider({ children }: { children: ReactNode }) {
   const toggleVideo = useCallback(() => dispatch({ type: 'toggleVideo' }), []);
   const setSpeechOn = useCallback((on: boolean) => dispatch({ type: 'setSpeechOn', on }), []);
   const setPopupRedesigned = useCallback((on: boolean) => dispatch({ type: 'setPopupRedesigned', on }), []);
+  const setActiveElderName = useCallback((name: string) => dispatch({ type: 'setActiveElderName', name }), []);
+  const applyRemote = useCallback((patch: SyncPatch) => dispatch({ type: 'applyRemote', patch }), []);
 
   const notifyChild = useCallback(() => {
     const now = Date.now();
+    const elderName = stateRef.current.activeElderName;
     dispatch({
       type: 'notifyChild',
       alert: {
         id: `alert-${now}`,
         kind: 'scam',
-        title: '爸妈遇到疑似诈骗弹窗',
-        detail: '妈妈的手机上出现了疑似诱导扣费的页面，请尽快核实。',
+        title: `${elderName}遇到疑似诈骗弹窗`,
+        detail: `${elderName}的手机上出现了疑似诱导扣费的页面，请尽快核实。`,
         createdAt: now,
       },
     });
@@ -714,6 +739,8 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       toggleVideo,
       setSpeechOn,
       setPopupRedesigned,
+      setActiveElderName,
+      applyRemote,
     }),
     [
       state,
@@ -743,6 +770,8 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       toggleVideo,
       setSpeechOn,
       setPopupRedesigned,
+      setActiveElderName,
+      applyRemote,
     ],
   );
 

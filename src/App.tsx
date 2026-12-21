@@ -1,10 +1,13 @@
 import { useRef, type ReactNode } from 'react';
 import { ChildPhone } from './components/ChildPhone';
+import { FullscreenStage } from './components/FullscreenStage';
 import { ParentPhone } from './components/ParentPhone';
 import { PHONE_HEIGHT, PHONE_WIDTH, TAG_HEIGHT } from './components/PhoneFrame';
+import { RoomSyncLayer } from './components/RoomSyncLayer';
 import { TopBar } from './components/TopBar';
 import { CallMediaProvider } from './components/call/CallMediaProvider';
 import { useElementSize } from './hooks/useElementSize';
+import { useRoomSync } from './hooks/useRoomSync';
 import { GuideProvider, useGuide } from './store/useGuideStore';
 
 const GAP = 48;
@@ -59,14 +62,32 @@ function Stage() {
   );
 }
 
+function Shell() {
+  const { link, mobile, desktopForced } = useRoomSync();
+  // 链接指定了角色，或在手机浏览器里打开：去掉仿真外壳与桌面顶栏，铺满整台真机屏幕
+  const fullscreen = !desktopForced && (link !== null || mobile);
+  if (fullscreen) {
+    return (
+      <div className="relative bg-paper text-stone-800">
+        <FullscreenStage />
+        <RoomSyncLayer />
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-screen flex-col bg-paper text-stone-800">
+      <TopBar />
+      <Stage />
+      <RoomSyncLayer />
+    </div>
+  );
+}
+
 export default function App() {
   return (
     <GuideProvider>
       <CallMediaProvider>
-        <div className="flex h-screen flex-col bg-paper text-stone-800">
-          <TopBar />
-          <Stage />
-        </div>
+        <Shell />
       </CallMediaProvider>
     </GuideProvider>
   );

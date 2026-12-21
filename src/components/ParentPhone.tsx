@@ -6,7 +6,7 @@ import type { CallState, Feedback, Playback } from '../types';
 import { ParentScreen } from './ParentScreen';
 import { PARENT_FOOTER_HEIGHT, PARENT_SCREEN_HEIGHT, PhoneFrame } from './PhoneFrame';
 import { CallControls } from './call/CallControls';
-import { useCallMediaState } from './call/CallMediaProvider';
+import { pickCallVideo, useCallMediaState } from './call/CallMediaProvider';
 import { VideoFloat } from './call/VideoFloat';
 
 function FeedbackOverlay({ feedback }: { feedback: Feedback }) {
@@ -152,7 +152,7 @@ function ParentFooter({
   );
 }
 
-export function ParentPhone() {
+export function ParentPhone({ fullscreen = false }: { fullscreen?: boolean }) {
   const {
     state,
     readAloud,
@@ -166,6 +166,7 @@ export function ParentPhone() {
   const { supported, speaking, speak } = useSpeech();
   const { callState, lastSpoken, speechTick, speechOn, speechForce, playback, micOn, videoOn } = state;
   const call = useCallMediaState();
+  const video = pickCallVideo(call, videoOn);
   const [videoCollapsed, setVideoCollapsed] = useState(false);
 
   // 子女每下发一条指引（或父母点「重听 / 点此朗读」），都在父母这台设备上朗读出来；
@@ -185,10 +186,11 @@ export function ParentPhone() {
 
   return (
     <PhoneFrame
-      tag="父母端 · 妈妈的手机"
+      tag={`长辈端 · ${state.activeElderName}的手机`}
       tone="parent"
       screenHeight={PARENT_SCREEN_HEIGHT}
       footerHeight={PARENT_FOOTER_HEIGHT}
+      fullscreen={fullscreen}
       footer={
         <ParentFooter
           callState={callState}
@@ -215,12 +217,12 @@ export function ParentPhone() {
       {callState === 'connected' && (
         <VideoFloat
           size="md"
-          stream={call.stream}
-          simulated={call.simulated}
+          stream={video.stream}
+          simulated={video.simulated}
           name="女儿"
           seconds={call.seconds}
           micOn={micOn}
-          videoOn={videoOn}
+          videoOn={video.videoOn}
           collapsed={videoCollapsed}
           onToggle={() => setVideoCollapsed((v) => !v)}
           className="right-2 top-2"

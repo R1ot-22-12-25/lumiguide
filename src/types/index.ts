@@ -181,3 +181,36 @@ export interface Playback {
   targetZoneId: string | null;
   finished: boolean;
 }
+
+/* ───────────── 真机联机（零后端 WebRTC）同步协议 ───────────── */
+
+/**
+ * 两台设备通过数据通道保持一致的关键状态。
+ * 麦克风、摄像头、视图模式、朗读计数各管各的，不进快照。
+ */
+export interface SyncSnapshot {
+  /** 当前求助的长辈称呼：握手快照里带上，子女端据此显示是谁在求助 */
+  activeElderName: string;
+  parentScreen: ParentScreen;
+  sceneId: SceneId;
+  scene: SceneState;
+  callState: CallState;
+  /** 本次通话接通时间戳：两端计时对齐 */
+  callStartedAt: number | null;
+  annotations: Annotation[];
+  tip: string | null;
+  feedback: Feedback | null;
+  speechOn: boolean;
+  lastSpoken: string;
+  speechForce: boolean;
+  childAlerts: ChildAlert[];
+  recorded: GuideStep[];
+  guides: SavedGuide[];
+  screenshotUrl: string | null;
+  playback: Playback | null;
+  fraud: FraudAlert | null;
+  popupRedesigned: boolean;
+}
+
+/** 只发送发生变化的字段 */
+export type SyncPatch = Partial<SyncSnapshot>;

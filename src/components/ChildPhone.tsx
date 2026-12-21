@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { DEFAULT_GUIDE_MESSAGE } from '../data/scenarios';
 import { containsSensitiveWords } from '../data/savedGuides';
+import { useRoomSync } from '../hooks/useRoomSync';
 import { useZoneRects } from '../hooks/useZoneRects';
 import { useGuide } from '../store/useGuideStore';
+import { playRing } from '../utils/sound';
 import {
   boxAround,
   defaultTail,
@@ -26,17 +28,39 @@ import { AnnotationToolbar } from './child/AnnotationToolbar';
 import { ChildAlertCard } from './child/ChildAlertCard';
 import { ChildStandby } from './child/ChildStandby';
 import { SaveGuidePanel } from './child/SaveGuidePanel';
-import { useCallMediaState } from './call/CallMediaProvider';
+import { pickCallVideo, useCallMediaState } from './call/CallMediaProvider';
 import { VideoFloat } from './call/VideoFloat';
+
+/** 另一位长辈也打来了：柔和的排队提示，点一下就切过去，不打断当前通话 */
+function ElderQueueBar() {
+  const { queuedElders, switchToElder } = useRoomSync();
+  if (queuedElders.length === 0) return null;
+  const [next, ...rest] = queuedElders;
+  return (
+    <div className="absolute left-2 right-[76px] top-2 z-30 flex items-center gap-2 rounded-2xl bg-amber-50/95 px-2.5 py-2 shadow-lg ring-1 ring-amber-200">
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-500 text-[13px] font-extrabold text-white">
+        {next.slice(0, 1)}
+      </span>
+      <p className="min-w-0 flex-1 text-[11px] font-bold leading-snug text-amber-900">
+        {next}也打来了{rest.length > 0 ? `，另有 ${rest.length} 位排队` : '，正在排队'}
+      </p>
+      <button
+        type="button"
+        onClick={() => switchToElder(next)}
+        className="h-7 shrink-0 rounded-full bg-amber-500 px-2 text-[11px] font-extrabold text-white"
+      >
+        先接{next}
+      </button>
+    </div>
+  );
+}
 
 /** 子女端画面是父母端屏幕的缩小镜像。标注用百分比坐标，缩小后红框位置依然精确对应 */
 const MIRROR_SCALE = CHILD_SCREEN_HEIGHT / PARENT_SCREEN_HEIGHT;
-const MIRROR_WIDTH = SCREEN_WIDTH * MIRROR_SCALE;
-const MIRROR_HEIGHT = CHILD_SCREEN_HEIGHT;
 /** 拖动超过这个距离（百分比）才算画框，否则按点击处理 */
 const DRAG_THRESHOLD = 3;
 
-export function ChildPhone() {
+export function ChildPhone({ fullscreen = false }: { fullscreen?: boolean }) {
   const {
     state,
     setCallState,
@@ -59,6 +83,32 @@ export function ChildPhone() {
   const screenRef = useRef<HTMLDivElement>(null);
   const { targets, privacy } = useZoneRects(screenRef);
   const call = useCallMediaState();
+  const video = pickCallVideo(call, state.videoOn);
+  // 镜像区按实际可用高度等比缩放：桌面固定尺寸下正好是原来的 0.62，真机全屏时自动放大
+  const [area, setArea] = useState({ width: 0, height: 0 });
+  const areaObserver = useRef<ResizeObserver | null>(null);
+  const bindArea = useCallback((el: HTMLDivElement | null) => {
+    areaObserver.current?.disconnect();
+    areaObserver.current = null;
+    if (!el) return;
+    const update = () => setArea({ width: el.clientWidth, height: el.clientHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    areaObserver.current = observer;
+  }, []);
+  const mirrorScale =
+    area.height > 0
+      ? Math.min(area.height / PARENT_SCREEN_HEIGHT, area.width / SCREEN_WIDTH, 1.15)
+      : MIRROR_SCALE;
+  const mirrorWidth = SCREEN_WIDTH * mirrorScale;
+  const mirrorHeight = PARENT_SCREEN_HEIGHT * mirrorScale;
+
+  // 长辈来电时响一声温和提示音
+  useEffect(() => {
+    if (state.callState !== 'ringing') return;
+    playRing();
+  }, [state.callState]);
 
   useEffect(() => {
     if (!notice) return;
@@ -141,6 +191,7 @@ export function ChildPhone() {
         tone="child"
         screenHeight={CHILD_SCREEN_HEIGHT}
         footerHeight={CHILD_FOOTER_HEIGHT}
+        fullscreen={fullscreen}
         footer={
           <div className="flex h-full items-center justify-center border-t-2 border-slate-200 bg-slate-50 px-6 text-center">
             <p className="text-[13px] text-slate-400">未接通时，父母的手机画面不会传到子女端</p>
@@ -150,9 +201,11 @@ export function ChildPhone() {
         <div className="relative h-full">
           <ChildStandby
             callState={state.callState}
+            elderName={state.activeElderName}
             onAccept={() => setCallState('connected')}
             onDecline={() => setCallState('idle')}
           />
+          <ElderQueueBar />
           <ChildAlertCard />
         </div>
       </PhoneFrame>
@@ -167,6 +220,7 @@ export function ChildPhone() {
       tone="child"
       screenHeight={CHILD_SCREEN_HEIGHT}
       footerHeight={CHILD_FOOTER_HEIGHT}
+      fullscreen={fullscreen}
       footer={
         <AnnotationToolbar
           tool={tool}
@@ -193,13 +247,13 @@ export function ChildPhone() {
         />
       }
     >
-      <div className="relative h-full w-full overflow-hidden bg-slate-900">
+      <div ref={bindArea} className="relative h-full w-full overflow-hidden bg-slate-900">
         <div className="flex h-full w-full justify-center">
-          <div className="relative" style={{ width: MIRROR_WIDTH, height: MIRROR_HEIGHT }}>
+          <div className="relative" style={{ width: mirrorWidth, height: mirrorHeight }}>
             <div
               ref={screenRef}
               className="absolute left-0 top-0 origin-top-left"
-              style={{ width: SCREEN_WIDTH, height: PARENT_SCREEN_HEIGHT, transform: `scale(${MIRROR_SCALE})` }}
+              style={{ width: SCREEN_WIDTH, height: PARENT_SCREEN_HEIGHT, transform: `scale(${mirrorScale})` }}
             >
               <ParentScreen mode="mirror" />
               <PrivacyShield zones={privacy} />
@@ -229,19 +283,19 @@ export function ChildPhone() {
         {/* 子女端右上角的小窗预览 + 对方通话状态 */}
         <VideoFloat
           size="sm"
-          stream={call.stream}
-          simulated={call.simulated}
-          name="我"
+          stream={video.stream}
+          simulated={video.simulated}
+          name={state.activeElderName}
           seconds={call.seconds}
           micOn={state.micOn}
-          videoOn={state.videoOn}
+          videoOn={video.videoOn}
           collapsed={previewCollapsed}
           onToggle={() => setPreviewCollapsed((collapsed) => !collapsed)}
           className="right-1 top-2"
         />
         {!previewCollapsed && (
           <p className="pointer-events-none absolute right-1 top-[86px] z-30 w-[58px] text-center text-[10px] font-bold leading-tight text-white/90">
-            妈妈通话中
+            {state.activeElderName}通话中
           </p>
         )}
 
@@ -264,6 +318,7 @@ export function ChildPhone() {
         )}
 
         <ChildAlertCard />
+        <ElderQueueBar />
 
         {saving && (
           <SaveGuidePanel

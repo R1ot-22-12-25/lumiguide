@@ -1,15 +1,17 @@
 import { MessageCircle } from 'lucide-react';
-import { QUICK_PHRASES } from '../../data/scenarios';
+import { quickPhrases } from '../../data/scenarios';
+import { useGuide } from '../../store/useGuideStore';
 
 interface QuickPhraseListProps {
   onPhrase: (phrase: string) => void;
 }
 
-/** 子女端快捷语：点一下就发给爸妈，不用每次打字 */
+/** 子女端快捷语：点一下就发给长辈，不用每次打字 */
 export function QuickPhraseList({ onPhrase }: QuickPhraseListProps) {
+  const { state } = useGuide();
   return (
     <div className="flex gap-1.5 overflow-x-auto">
-      {QUICK_PHRASES.map((phrase) => (
+      {quickPhrases(state.activeElderName).map((phrase) => (
         <button
           key={phrase}
           type="button"

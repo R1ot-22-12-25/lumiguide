@@ -6,8 +6,9 @@ export const SCENARIOS: ScenarioMeta[] = [
   { id: 'payment', tag: '场景 C', title: '密码与验证码', hint: '敏感输入，子女端自动脱敏' },
 ];
 
-export const QUICK_PHRASES = [
-  '妈，点这个闪红框的按钮',
+/** 子女端快捷语：称呼跟着当前求助的长辈走 */
+export const quickPhrases = (elderName: string): string[] => [
+  `${elderName}，点这个闪红框的按钮`,
   '这个是广告，别点它，点右上角叉号',
   '别急，慢慢来，点完告诉我',
 ];

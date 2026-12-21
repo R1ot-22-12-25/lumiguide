@@ -1,10 +1,11 @@
 import { useRef, useState, type ChangeEvent } from 'react';
-import { Columns2, ImagePlus, Lightbulb, RefreshCw, Settings, Smartphone, Tablet } from 'lucide-react';
+import { Columns2, ImagePlus, Lightbulb, QrCode, RefreshCw, Settings, Smartphone, Tablet } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { SCENARIOS } from '../data/scenarios';
 import { useGuide } from '../store/useGuideStore';
 import type { ViewMode } from '../types';
 import { AiSettingsDrawer } from './AiSettingsDrawer';
+import { PairingModal } from './PairingModal';
 
 const VIEW_MODES: { id: ViewMode; label: string; icon: LucideIcon }[] = [
   { id: 'dual', label: '双机对比', icon: Columns2 },
@@ -16,6 +17,7 @@ export function TopBar() {
   const { state, setViewMode, selectScene, setParentScreen, uploadScreenshot, setPopupRedesigned } = useGuide();
   const fileRef = useRef<HTMLInputElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pairingOpen, setPairingOpen] = useState(false);
   const inScenario = state.parentScreen === 'scenario';
 
   const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
@@ -115,6 +117,17 @@ export function TopBar() {
         <RefreshCw className="h-4 w-4" />
         模拟 App 改版（关闭按钮换位）
       </button>
+
+      {/* 跨设备真机联机与 NFC 贴纸配置 */}
+      <button
+        type="button"
+        onClick={() => setPairingOpen(true)}
+        className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-stone-900 px-3 text-[13px] font-bold text-white transition-colors hover:bg-stone-800"
+      >
+        <QrCode className="h-4 w-4" />
+        真机联机 / NFC
+      </button>
+      {pairingOpen && <PairingModal onClose={() => setPairingOpen(false)} />}
 
       {/* 不显眼的设置入口：临时配置 AI 视觉模型接口 */}
       <button
