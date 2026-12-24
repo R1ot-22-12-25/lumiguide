@@ -28,7 +28,15 @@ export type SyncMessage =
   /** 握手成功瞬间由长辈端推送的完整状态快照 */
   | { type: 'SYNC_SNAPSHOT'; snapshot: SyncSnapshot }
   | { type: 'STATE'; patch: SyncPatch }
-  | { type: 'PULL' };
+  | { type: 'PULL' }
+  /** 安卓真机父母端推来的实时屏幕画面帧（已压缩的 JPEG Data URL） */
+  | { type: 'LIVE_FRAME'; image: string }
+  /** 安卓父母端拿不准当前页面，请子女帮忙看看（附带当前真实屏幕帧） */
+  | { type: 'ELDER_ASK_HELP'; elderName: string; summary: string; image: string | null }
+  /** 安卓端发现父母已经点开目标、自动清掉悬浮红框后通知子女端同步清空标注 */
+  | { type: 'CLEAR_ANNOTATIONS' }
+  /** 安卓父母端点了「停止指路」：主动结束屏幕共享，子女端立刻清屏回归待机 */
+  | { type: 'END_CALL' };
 
 export interface PeerSessionOptions {
   room: string;
@@ -46,6 +54,8 @@ export interface PeerSessionOptions {
   onRejected: () => void;
   /** 子女端：排在当前通话后面的其他长辈 */
   onQueueChange: (names: string[]) => void;
+  /** 子女端：当前通话的长辈断开了连接，且没有其他长辈排队接手（需要立刻清屏回归待机） */
+  onLinkClosed: (elderName: string) => void;
   /** 长辈端：子女端要求把本机状态整份推过去 */
   onPull: () => void;
 }
@@ -81,6 +91,10 @@ function isSyncMessage(value: unknown): value is SyncMessage {
     type === 'AUTH_FAIL' ||
     type === 'SYNC_SNAPSHOT' ||
     type === 'STATE' ||
+    type === 'LIVE_FRAME' ||
+    type === 'ELDER_ASK_HELP' ||
+    type === 'CLEAR_ANNOTATIONS' ||
+    type === 'END_CALL' ||
     type === 'PULL'
   );
 }
@@ -235,7 +249,12 @@ export function createPeerSession(options: PeerSessionOptions): PeerSession {
         return;
       }
       if (
-        (raw.type === 'STATE' || raw.type === 'SYNC_SNAPSHOT') &&
+        (raw.type === 'STATE' ||
+          raw.type === 'SYNC_SNAPSHOT' ||
+          raw.type === 'LIVE_FRAME' ||
+          raw.type === 'ELDER_ASK_HELP' ||
+          raw.type === 'CLEAR_ANNOTATIONS' ||
+          raw.type === 'END_CALL') &&
         link.authorized &&
         activeId === connection.connectionId
       ) {
@@ -245,11 +264,16 @@ export function createPeerSession(options: PeerSessionOptions): PeerSession {
     connection.on('close', () => {
       links.delete(connection.connectionId);
       if (activeId === connection.connectionId) {
+        const closedName = link.elderName;
         activeId = null;
         resetMedia();
         const next = queuedLinks()[0];
         if (next) activate(next, true);
-        else setStatus('waiting');
+        else {
+          setStatus('waiting');
+          // 当前通话的长辈断开了：子女端立刻清屏回归待机，绝不把最后一帧真机画面留在屏幕上
+          options.onLinkClosed(closedName);
+        }
       }
       emitQueue();
     });

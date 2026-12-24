@@ -20,6 +20,9 @@ import { buildLink, parseLinkParams, saveLinkConfig, type LinkParams } from '../
 /** NFC 唤醒提示条的播放时长，播完自动发起呼叫 */
 const NFC_WAKE_MS = 1200;
 
+/** 「长辈已结束屏幕共享」轻提示的显示时长 */
+const SESSION_NOTICE_MS = 3000;
+
 /** 子女端只是长辈屏幕的镜像：这些字段只由长辈端发起，子端不反向广播，避免倒计时等状态来回打架 */
 const PARENT_OWNED_KEYS: (keyof SyncSnapshot)[] = [
   'activeElderName',
@@ -30,6 +33,14 @@ const PARENT_OWNED_KEYS: (keyof SyncSnapshot)[] = [
   'playback',
   'popupRedesigned',
 ];
+
+/** 安卓父母端发来的「拿不准，请孩子帮忙看看」请求 */
+export interface ElderHelp {
+  elderName: string;
+  summary: string;
+  image: string | null;
+  at: number;
+}
 
 interface SyncState {
   /** 地址栏里的联机参数；桌面双机演示模式为 null */
@@ -43,6 +54,10 @@ interface SyncState {
   nfcWake: boolean;
   /** 安全提示：例如拦截了未授权访问 */
   securityNotice: string | null;
+  /** 子女端：长辈请孩子帮忙看看当前页面的轻提醒 */
+  elderHelp: ElderHelp | null;
+  /** 子女端：长辈结束屏幕共享后的 3 秒轻提示 */
+  sessionNotice: string | null;
   /** 手机浏览器（视口宽度小于 768px） */
   mobile: boolean;
   /** 用户主动切回了桌面演示模式 */
@@ -58,6 +73,8 @@ let state: SyncState = {
   queuedElders: [],
   nfcWake: false,
   securityNotice: null,
+  elderHelp: null,
+  sessionNotice: null,
   mobile: window.innerWidth < 768,
   desktopForced: false,
 };
@@ -84,6 +101,9 @@ interface StoreBridge {
   applyRemote: (patch: SyncPatch) => void;
   setCallState: (callState: CallState) => void;
   setActiveElderName: (name: string) => void;
+  updateLiveFrame: (url: string) => void;
+  clearAnnotations: () => void;
+  endRemoteSession: () => void;
 }
 
 let bridge: StoreBridge | null = null;
@@ -93,6 +113,7 @@ let mounts = 0;
 let synced: SyncSnapshot | null = null;
 let lastLocalStream: MediaStream | null = null;
 let wakeTimer: number | null = null;
+let noticeTimer: number | null = null;
 let nfcAutoTriggered = false;
 
 function pickSnapshot(current: GuideState): SyncSnapshot {
@@ -180,7 +201,47 @@ async function sendSnapshot(snapshot: SyncSnapshot): Promise<void> {
 }
 
 function handleMessage(message: SyncMessage): void {
-  if (!bridge || (message.type !== 'STATE' && message.type !== 'SYNC_SNAPSHOT')) return;
+  if (!bridge) return;
+  if (message.type === 'LIVE_FRAME') {
+    // 安卓真机推来的实时画面：先记进已同步快照再应用，避免把画面反向广播回真机
+    if (synced) {
+      synced = { ...synced, screenshotUrl: message.image, sceneId: 'screenshot', parentScreen: 'scenario' };
+    }
+    bridge.updateLiveFrame(message.image);
+    return;
+  }
+  if (message.type === 'ELDER_ASK_HELP') {
+    // 长辈拿不准当前页面：顶部弹一条不挡画框的轻提醒，并把他发来的那一帧摆到画面上
+    const image = typeof message.image === 'string' && message.image ? message.image : null;
+    setState({
+      elderHelp: {
+        elderName: message.elderName?.trim() || '长辈',
+        summary: message.summary ?? '',
+        image,
+        at: Date.now(),
+      },
+    });
+    if (image) {
+      if (synced) {
+        synced = { ...synced, screenshotUrl: image, sceneId: 'screenshot', parentScreen: 'scenario' };
+      }
+      bridge.updateLiveFrame(image);
+    }
+    return;
+  }
+  if (message.type === 'CLEAR_ANNOTATIONS') {
+    // 安卓端检测到父母已经点开目标并清掉了悬浮红框：子女端同步清空标注，不反向广播
+    const current = bridge.getState();
+    synced = pickSnapshot({ ...current, annotations: [], recorded: [] });
+    bridge.clearAnnotations();
+    return;
+  }
+  if (message.type === 'END_CALL') {
+    // 父母端点了「停止指路」：立刻清屏回归待机（随后连接关闭还会再触发一次，幂等）
+    endRemoteSession();
+    return;
+  }
+  if (message.type !== 'STATE' && message.type !== 'SYNC_SNAPSHOT') return;
   const current = bridge.getState();
   let patch = message.type === 'SYNC_SNAPSHOT' ? { ...message.snapshot } : message.patch;
   if (state.link?.mode === 'child' && patch.guides) {
@@ -193,6 +254,27 @@ function handleMessage(message: SyncMessage): void {
   // 先记下合并后的快照再应用：这次变更来自远端，本机不会再把它广播回去
   synced = pickSnapshot({ ...current, ...patch });
   bridge.applyRemote(patch);
+}
+
+/**
+ * 父母端结束了屏幕共享（收到 END_CALL，或当前通话的连接断开）：隐私清屏回归待机。
+ * 绝不把父母的最后一帧真机画面残留在子女屏幕上；只有真的在共享时才给一条 3 秒轻提示。
+ */
+function endRemoteSession(): void {
+  if (!bridge) return;
+  const current = bridge.getState();
+  const wasSharing = current.callState !== 'idle' || current.isLiveNativeStream || Boolean(current.screenshotUrl);
+  const elderName = current.activeElderName;
+  synced = null;
+  bridge.endRemoteSession();
+  setState({ elderHelp: null });
+  if (!wasSharing) return;
+  setState({ sessionNotice: `${elderName}已结束屏幕共享，画面已自动清除` });
+  if (noticeTimer !== null) window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => {
+    noticeTimer = null;
+    setState({ sessionNotice: null });
+  }, SESSION_NOTICE_MS);
 }
 
 function start(): void {
@@ -222,6 +304,7 @@ function start(): void {
     onRemoteStream: (stream) => setState({ remoteStream: stream }),
     onRejected: () => setState({ securityNotice: '已拦截未授权访问：亲情口令不匹配' }),
     onQueueChange: (names) => setState({ queuedElders: names }),
+    onLinkClosed: () => endRemoteSession(),
     onPull: () => {
       const current = bridge?.getState();
       if (current) pushSnapshot(current);
@@ -234,7 +317,11 @@ function stop(): void {
   session?.destroy();
   session = null;
   synced = null;
-  setState({ status: 'idle', remoteStream: null, queuedElders: [] });
+  if (noticeTimer !== null) {
+    window.clearTimeout(noticeTimer);
+    noticeTimer = null;
+  }
+  setState({ status: 'idle', remoteStream: null, queuedElders: [], elderHelp: null, sessionNotice: null });
 }
 
 /** 播放 NFC 唤醒提示条，播完自动呼叫孩子 */
@@ -290,6 +377,11 @@ function dismissSecurityNotice(): void {
   setState({ securityNotice: null });
 }
 
+/** 子女端：关掉「长辈请你帮忙看看」的轻提醒横幅 */
+function dismissElderHelp(): void {
+  setState({ elderHelp: null });
+}
+
 /** 顶部状态胶囊文案 */
 function labelFor(link: LinkParams | null, status: ConnectionStatus): string {
   if (!link) return '';
@@ -325,6 +417,8 @@ export interface RoomSync extends SyncState {
   switchToElder: (name: string) => void;
   exitToDesktop: () => void;
   dismissSecurityNotice: () => void;
+  /** 子女端：关掉长辈求帮忙的轻提醒横幅 */
+  dismissElderHelp: () => void;
 }
 
 export function useRoomSync(): RoomSync {
@@ -339,6 +433,9 @@ export function useRoomSync(): RoomSync {
       applyRemote: (patch) => latest.current.applyRemote(patch),
       setCallState: (callState) => latest.current.setCallState(callState),
       setActiveElderName: (name) => latest.current.setActiveElderName(name),
+      updateLiveFrame: (url) => latest.current.updateLiveFrame(url),
+      clearAnnotations: () => latest.current.clearAnnotations(),
+      endRemoteSession: () => latest.current.endRemoteSession(),
     };
   });
 
@@ -382,5 +479,6 @@ export function useRoomSync(): RoomSync {
     switchToElder,
     exitToDesktop,
     dismissSecurityNotice,
+    dismissElderHelp,
   };
 }

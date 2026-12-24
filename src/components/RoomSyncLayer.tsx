@@ -1,5 +1,6 @@
 import { Nfc, ShieldAlert, X } from 'lucide-react';
 import { useRoomSync } from '../hooks/useRoomSync';
+import { useGuide } from '../store/useGuideStore';
 import type { ConnectionStatus } from '../utils/peerSync';
 
 function dotTone(status: ConnectionStatus): string {
@@ -8,14 +9,16 @@ function dotTone(status: ConnectionStatus): string {
   return 'animate-pulse bg-amber-300';
 }
 
-/** 联机时顶部的轻量状态胶囊：已连接 / 等待对方上线 / 重连中 */
+/** 联机时顶部的轻量状态胶囊：已连接 / 等待对方上线 / 重连中；真机实时共享时明确说明画面来源 */
 function StatusCapsule() {
   const { label, status } = useRoomSync();
-  if (!label) return null;
+  const { state } = useGuide();
+  const text = state.isLiveNativeStream ? '已连接真机屏幕 · 实时共享中' : label;
+  if (!text) return null;
   return (
     <div className="pointer-events-none fixed left-1/2 top-1.5 z-[60] flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-stone-900/75 px-3 py-1 text-[12px] font-bold text-white shadow">
       <span className={`h-2 w-2 rounded-full ${dotTone(status)}`} />
-      {label}
+      {text}
     </div>
   );
 }
@@ -51,12 +54,24 @@ function SecurityNotice() {
   );
 }
 
-/** 联机相关的全局浮层：状态胶囊 + NFC 唤醒提示条 + 安全提示。桌面演示模式下什么都不渲染 */
+/** 子女端：长辈结束屏幕共享后的 3 秒轻提示（自动消失，不拦任何操作） */
+function SessionNotice() {
+  const { sessionNotice } = useRoomSync();
+  if (!sessionNotice) return null;
+  return (
+    <div className="pointer-events-none fixed left-1/2 top-9 z-[60] -translate-x-1/2 whitespace-nowrap rounded-full bg-stone-900/85 px-3.5 py-1.5 text-[12px] font-bold text-white shadow-lg">
+      {sessionNotice}
+    </div>
+  );
+}
+
+/** 联机相关的全局浮层：状态胶囊 + NFC 唤醒提示条 + 安全提示 + 结束共享轻提示。桌面演示模式下什么都不渲染 */
 export function RoomSyncLayer() {
-  const { link, nfcWake } = useRoomSync();
+  const { nfcWake } = useRoomSync();
   return (
     <>
-      {link && <StatusCapsule />}
+      <StatusCapsule />
+      <SessionNotice />
       {nfcWake && <NfcWakeBanner />}
       <SecurityNotice />
     </>

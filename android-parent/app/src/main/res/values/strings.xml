@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">指路灯 · 父母端</string>
+    <string name="capture_channel_name">指路灯屏幕共享</string>
+    <string name="capture_channel_desc">正在把屏幕画面传给孩子，并接收孩子的红框指引</string>
+    <string name="capture_notification_title">指路灯正在帮您指路</string>
+    <string name="capture_notification_text">孩子能看到您的屏幕，并画红框告诉您点哪里</string>
+    <string name="overlay_permission_hint">请允许「显示在其他应用上层」，这样才能在微信、桌面最顶上画红框</string>
+</resources>

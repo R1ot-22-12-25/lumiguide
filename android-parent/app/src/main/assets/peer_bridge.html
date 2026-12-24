@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>lumiguide peer bridge</title>
+  <!-- PeerJS 1.5.5（与 Web 端同一版本），本地 assets 加载，不依赖任何 CDN -->
+  <script src="peerjs.min.js"></script>
+</head>
+<body>
+<script>
+  // 安卓父母端的联机桥：扮演 Web 端 peerSync.ts 里的「长辈端」角色。
+  // 房间 ID 规则、亲情口令握手（HELLO / WELCOME）、重试节奏都与 Web 端保持一致。
+  (function () {
+    var RETRY_INTERVAL = 2500;
+    var CONNECT_TIMEOUT = 5000;
+
+    var peer = null;
+    var conn = null;
+    var authorized = false;
+    var rejected = false;
+    var destroyed = false;
+    var retryTimer = null;
+    var connectTimer = null;
+
+    var room = '';
+    var pin = '';
+    var elderName = '妈妈';
+    var switchboardId = '';
+    var latestFrame = null;
+
+    function bridge(method, arg) {
+      try {
+        if (typeof AndroidBridge !== 'undefined' && AndroidBridge[method]) {
+          AndroidBridge[method](arg);
+        }
+      } catch (error) {
+        // 桥接层异常不影响联机
+      }
+    }
+
+    function setStatus(status) {
+      bridge('onStatus', status);
+    }
+
+    function randomSuffix() {
+      return Math.random().toString(36).slice(2, 8);
+    }
+
+    /** 握手成功后立刻推给子女端的完整状态快照：让子女端弹出来电卡片 */
+    function snapshot() {
+      return {
+        activeElderName: elderName,
+        parentScreen: 'scenario',
+        sceneId: 'screenshot',
+        scene: {
+          hospitalStep: 'home',
+          popupStep: 'popup',
+          infoPage: null,
+          payStage: 'password',
+          password: '',
+          code: '',
+          smsCode: null,
+          smsHidden: false,
+          countdown: 0,
+          payError: null
+        },
+        callState: 'ringing',
+        callStartedAt: null,
+        annotations: [],
+        tip: null,
+        feedback: null,
+        speechOn: true,
+        lastSpoken: '',
+        speechForce: false,
+        childAlerts: [],
+        recorded: [],
+        guides: [],
+        screenshotUrl: latestFrame,
+        playback: null,
+        fraud: null,
+        popupRedesigned: false
+      };
+    }
+
+    function sendSnapshot() {
+      if (!conn || !conn.open || !authorized) return;
+      conn.send({ type: 'SYNC_SNAPSHOT', snapshot: snapshot() }, true);
+    }
+
+    function clearRetry() {
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    }
+
+    function clearConnectTimer() {
+      if (connectTimer !== null) {
+        clearTimeout(connectTimer);
+        connectTimer = null;
+      }
+    }
+
+    function resetAll() {
+      authorized = false;
+      var stale = conn;
+      conn = null;
+      if (stale) {
+        try { stale.close(); } catch (error) {}
+      }
+    }
+
+    function scheduleRetry() {
+      if (destroyed || authorized || rejected || retryTimer !== null) return;
+      retryTimer = setTimeout(function () {
+        retryTimer = null;
+        connect();
+      }, RETRY_INTERVAL);
+    }
+
+    function applyPatch(patch) {
+      if (!patch) return;
+      if (Object.prototype.hasOwnProperty.call(patch, 'annotations')) {
+        bridge('onAnnotations', JSON.stringify(patch.annotations || []));
+      }
+      if (typeof patch.tip === 'string' && patch.tip) {
+        bridge('onTip', patch.tip);
+      }
+      if (typeof patch.callState === 'string') {
+        bridge('onCallState', patch.callState);
+      }
+    }
+
+    function onData(raw) {
+      if (!raw || typeof raw !== 'object') return;
+      if (raw.type === 'AUTH_FAIL') {
+        rejected = true;
+        clearRetry();
+        clearConnectTimer();
+        resetAll();
+        setStatus('rejected');
+        return;
+      }
+      if (raw.type === 'WELCOME') {
+        clearRetry();
+        clearConnectTimer();
+        authorized = true;
+        setStatus('connected');
+        // 握手通过的瞬间推送完整快照，子女端据此立刻弹出来电
+        sendSnapshot();
+        return;
+      }
+      if (raw.type === 'PULL') {
+        sendSnapshot();
+        return;
+      }
+      if (raw.type === 'STATE' && authorized) {
+        applyPatch(raw.patch);
+        return;
+      }
+      if (raw.type === 'SYNC_SNAPSHOT' && authorized) {
+        applyPatch(raw.snapshot);
+      }
+    }
+
+    function connect() {
+      if (destroyed || authorized || rejected || !peer || peer.destroyed) return;
+      var stale = conn;
+      conn = null;
+      if (stale) {
+        try { stale.close(); } catch (error) {}
+      }
+      var connection = peer.connect(switchboardId, { reliable: true, serialization: 'binary' });
+      conn = connection;
+      clearConnectTimer();
+      connectTimer = setTimeout(function () {
+        connectTimer = null;
+        if (conn !== connection || authorized || destroyed) return;
+        resetAll();
+        setStatus('waiting');
+        scheduleRetry();
+      }, CONNECT_TIMEOUT);
+
+      connection.on('open', function () {
+        clearConnectTimer();
+        clearRetry();
+        connection.send({ type: 'HELLO', pin: pin, elderName: elderName }, true);
+      });
+      connection.on('data', onData);
+      connection.on('close', function () {
+        if (conn !== connection) return;
+        clearConnectTimer();
+        var dropped = authorized;
+        resetAll();
+        if (destroyed || rejected) return;
+        setStatus(dropped ? 'reconnecting' : 'waiting');
+        scheduleRetry();
+      });
+      connection.on('error', function () {
+        if (conn !== connection) return;
+        clearConnectTimer();
+        resetAll();
+        scheduleRetry();
+      });
+    }
+
+    function start(options) {
+      room = options.room;
+      pin = options.pin;
+      elderName = options.elder || '妈妈';
+      switchboardId = 'lumiguide-' + room + '-child';
+      rejected = false;
+      destroyed = false;
+      if (peer && !peer.destroyed) {
+        try { peer.destroy(); } catch (error) {}
+      }
+      setStatus('connecting');
+      peer = new Peer('lumiguide-' + room + '-elder-' + randomSuffix(), { debug: 0 });
+      peer.on('open', connect);
+      peer.on('connection', function (connection) {
+        // 长辈端只主动连总机，不接受其他设备连进来
+        connection.close();
+      });
+      peer.on('call', function (call) {
+        // 安卓端只传画面与标注，不传音视频
+        call.close();
+      });
+      peer.on('disconnected', function () {
+        if (!destroyed && peer && !peer.destroyed) peer.reconnect();
+      });
+      peer.on('error', function (error) {
+        if (destroyed) return;
+        if (error && error.type === 'peer-unavailable') {
+          // 子女总机还没上线：保持等待并定时重试
+          setStatus('waiting');
+          scheduleRetry();
+          return;
+        }
+        setStatus('error');
+      });
+    }
+
+    function sendFrame(dataUrl) {
+      latestFrame = dataUrl;
+      if (!conn || !conn.open || !authorized) return;
+      conn.send({ type: 'LIVE_FRAME', image: dataUrl }, true);
+    }
+
+    /** 长辈拿不准当前页面：附带当前真实屏幕帧，请子女端帮忙看看 */
+    function askHelp(options) {
+      if (!conn || !conn.open || !authorized) return;
+      conn.send({
+        type: 'ELDER_ASK_HELP',
+        elderName: (options && options.elderName) || elderName,
+        summary: (options && options.summary) || '',
+        image: (options && options.image) || latestFrame || null
+      }, true);
+    }
+
+    /** 父母已经点开目标、安卓端清掉了悬浮红框：通知子女端同步清空标注 */
+    function clearAnnotations() {
+      if (!conn || !conn.open || !authorized) return;
+      conn.send({ type: 'CLEAR_ANNOTATIONS' }, true);
+    }
+
+    /**
+     * 停止指路：先礼貌通知子女端，再主动关闭数据通道。
+     * 先置位 destroyed 并清空 conn：通道关闭后不再自动重连，也不会再往子女端推画面。
+     */
+    function endCall() {
+      destroyed = true;
+      clearRetry();
+      clearConnectTimer();
+      var target = conn;
+      conn = null;
+      if (!target) return;
+      try {
+        if (target.open && authorized) target.send({ type: 'END_CALL' }, true);
+      } catch (error) {}
+      authorized = false;
+      try { target.close(); } catch (error) {}
+    }
+
+    function stop() {
+      destroyed = true;
+      clearRetry();
+      clearConnectTimer();
+      resetAll();
+      if (peer && !peer.destroyed) {
+        try { peer.destroy(); } catch (error) {}
+      }
+      peer = null;
+    }
+
+    window.LumiBridge = {
+      start: start,
+      sendFrame: sendFrame,
+      askHelp: askHelp,
+      clearAnnotations: clearAnnotations,
+      endCall: endCall,
+      stop: stop
+    };
+  })();
+</script>
+</body>
+</html>

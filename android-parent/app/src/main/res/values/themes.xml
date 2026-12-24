@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.LumiGuide" parent="Theme.MaterialComponents.Light.NoActionBar">
+        <item name="android:windowBackground">@color/page_bg</item>
+        <item name="colorPrimary">@color/elder_green</item>
+        <item name="colorPrimaryDark">@color/elder_green_dark</item>
+        <item name="colorAccent">@color/elder_orange</item>
+        <item name="android:statusBarColor">@color/page_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

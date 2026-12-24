@@ -12,6 +12,7 @@ import {
   intersects,
   pointerToPercent,
   rectFromPoints,
+  shotContentRect,
   snapToZone,
 } from '../utils/geometry';
 import type { AnnotationKind, AnnotationTool, PercentRect, Point, Zone } from '../types';
@@ -61,6 +62,31 @@ function ElderQueueBar() {
   );
 }
 
+/** 长辈拿不准当前页面：顶部轻提醒横幅。整条不拦截触摸，子女可以直接在实时画面上画红框指路 */
+function ElderHelpBanner() {
+  const { elderHelp, dismissElderHelp } = useRoomSync();
+  if (!elderHelp) return null;
+  return (
+    <div className="pointer-events-none absolute inset-x-2 top-2 z-40 flex justify-center">
+      <div className="animate-pop-in flex w-full items-center gap-2 rounded-2xl bg-amber-500 px-3 py-2 text-white shadow-lg">
+        <p className="min-w-0 flex-1 text-[12px] font-extrabold leading-snug">
+          {elderHelp.elderName}拿不准当前页面，发来截图请你帮忙看看
+          {elderHelp.summary && (
+            <span className="mt-0.5 block text-[11px] font-bold text-amber-50">{elderHelp.summary}</span>
+          )}
+        </p>
+        <button
+          type="button"
+          onClick={dismissElderHelp}
+          className="pointer-events-auto h-7 shrink-0 rounded-full bg-white/25 px-2 text-[11px] font-extrabold"
+        >
+          知道了
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** 子女端画面是父母端屏幕的缩小镜像。标注用百分比坐标，缩小后红框位置依然精确对应 */
 const MIRROR_SCALE = CHILD_SCREEN_HEIGHT / PARENT_SCREEN_HEIGHT;
 /** 拖动超过这个距离（百分比）才算画框，否则按点击处理 */
@@ -87,6 +113,7 @@ export function ChildPhone({ fullscreen = false }: { fullscreen?: boolean }) {
   const [tipOpen, setTipOpen] = useState(false);
   const [previewCollapsed, setPreviewCollapsed] = useState(false);
   const screenRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const { targets, privacy } = useZoneRects(screenRef);
   const call = useCallMediaState();
   const video = pickCallVideo(call, state.videoOn);
@@ -122,8 +149,13 @@ export function ChildPhone({ fullscreen = false }: { fullscreen?: boolean }) {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  const toPercent = (event: PointerEvent<HTMLDivElement>) =>
-    pointerToPercent(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect());
+  // 真实屏幕画面（上传截图 / 安卓真机实时帧）必须按 <img> 实际绘制的内容矩形换算，
+  // 画出来的红框才能与真机整屏像素 1:1 对应；内置场景沿用屏幕容器
+  const toPercent = (event: PointerEvent<HTMLDivElement>) => {
+    const base = event.currentTarget.getBoundingClientRect();
+    const rect = state.sceneId === 'screenshot' ? shotContentRect(screenRef.current, base) : base;
+    return pointerToPercent(event.clientX, event.clientY, rect);
+  };
 
   const commit = (kind: AnnotationKind, rect: PercentRect, zone: Zone | null) => {
     if (privacy.some((item) => intersects(rect, item))) {
@@ -141,6 +173,8 @@ export function ChildPhone({ fullscreen = false }: { fullscreen?: boolean }) {
       sensitive,
       zoneId: zone?.id ?? null,
       zoneLabel: zone?.label ?? null,
+      // 真机实时画面下，新框直接顶掉旧框，屏幕上不留过期的红框
+      replace: state.isLiveNativeStream,
     });
     if (sensitive) setNotice('这一步涉及密码/验证码，不会存进爸妈指南');
     // 这一步落在疑似诈骗页面上时，给父母盖上反诈红灯提醒
@@ -212,6 +246,7 @@ export function ChildPhone({ fullscreen = false }: { fullscreen?: boolean }) {
             onDecline={() => setCallState('idle')}
           />
           <ElderQueueBar />
+          <ElderHelpBanner />
           <ChildAlertCard />
         </div>
       </PhoneFrame>
@@ -219,6 +254,18 @@ export function ChildPhone({ fullscreen = false }: { fullscreen?: boolean }) {
   }
 
   const preview = drag && tool === 'arrow' ? rectFromPoints(drag.from, drag.to) : null;
+  // 拖拽预览画在图片真实内容矩形里，和最终落下的红框完全重合
+  const stageRect = stageRef.current?.getBoundingClientRect();
+  const contentRect = stageRect ? shotContentRect(screenRef.current, stageRect) : null;
+  const previewFrame =
+    stageRect && contentRect
+      ? {
+          left: contentRect.left - stageRect.left,
+          top: contentRect.top - stageRect.top,
+          width: contentRect.width,
+          height: contentRect.height,
+        }
+      : null;
 
   return (
     <PhoneFrame
@@ -265,6 +312,7 @@ export function ChildPhone({ fullscreen = false }: { fullscreen?: boolean }) {
               <PrivacyShield zones={privacy} />
             </div>
             <div
+              ref={stageRef}
               className="absolute inset-0 cursor-crosshair touch-none"
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
@@ -272,38 +320,47 @@ export function ChildPhone({ fullscreen = false }: { fullscreen?: boolean }) {
               onPointerCancel={() => setDrag(null)}
             />
             <PrivacyLabels zones={privacy} />
-            {preview && (
-              <div
-                className="pointer-events-none absolute rounded border-2 border-dashed border-red-500 bg-red-500/10"
-                style={{
-                  left: `${preview.x}%`,
-                  top: `${preview.y}%`,
-                  width: `${preview.w}%`,
-                  height: `${preview.h}%`,
-                }}
-              />
+            {preview && previewFrame && (
+              <div className="pointer-events-none absolute" style={previewFrame}>
+                <div
+                  className="absolute rounded border-2 border-dashed border-red-500 bg-red-500/10"
+                  style={{
+                    left: `${preview.x}%`,
+                    top: `${preview.y}%`,
+                    width: `${preview.w}%`,
+                    height: `${preview.h}%`,
+                  }}
+                />
+              </div>
             )}
           </div>
         </div>
 
-        {/* 子女端右上角的小窗预览 + 对方通话状态 */}
-        <VideoFloat
-          size="sm"
-          stream={video.stream}
-          simulated={video.simulated}
-          name={state.activeElderName}
-          seconds={call.seconds}
-          micOn={state.micOn}
-          videoOn={video.videoOn}
-          collapsed={previewCollapsed}
-          onToggle={() => setPreviewCollapsed((collapsed) => !collapsed)}
-          className="right-1 top-2"
-        />
-        {!previewCollapsed && (
-          <p className="pointer-events-none absolute right-1 top-[86px] z-30 w-[58px] text-center text-[10px] font-bold leading-tight text-white/90">
-            {state.activeElderName}通话中
-          </p>
+        {/* 子女端右上角的小窗预览 + 对方通话状态；真机实时共享时隐藏模拟人像，改由顶部胶囊说明状态 */}
+        {!state.isLiveNativeStream && (
+          <>
+            <VideoFloat
+              size="sm"
+              stream={video.stream}
+              simulated={video.simulated}
+              name={state.activeElderName}
+              seconds={call.seconds}
+              micOn={state.micOn}
+              videoOn={video.videoOn}
+              collapsed={previewCollapsed}
+              onToggle={() => setPreviewCollapsed((collapsed) => !collapsed)}
+              className="right-1 top-2"
+            />
+            {!previewCollapsed && (
+              <p className="pointer-events-none absolute right-1 top-[86px] z-30 w-[58px] text-center text-[10px] font-bold leading-tight text-white/90">
+                {state.activeElderName}通话中
+              </p>
+            )}
+          </>
         )}
+
+        {/* 长辈拿不准当前页面：醒目但不拦截触摸，子女可以直接在实时画面上画红框指路 */}
+        <ElderHelpBanner />
 
         {privacy.length > 0 && (
           <div

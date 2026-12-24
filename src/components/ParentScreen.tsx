@@ -3,7 +3,7 @@ import { BatteryFull, Signal, Wifi } from 'lucide-react';
 import { useRoomSync } from '../hooks/useRoomSync';
 import { useZoneRects } from '../hooks/useZoneRects';
 import { useGuide } from '../store/useGuideStore';
-import { pointerToPercent } from '../utils/geometry';
+import { pointerToPercent, shotContentRect } from '../utils/geometry';
 import { AnnotationLayer } from './AnnotationLayer';
 import { MockAppScreens } from './MockAppScreens';
 import { TextTipBubble } from './call/TextTipBubble';
@@ -88,8 +88,14 @@ export function ParentScreen({ mode }: ParentScreenProps) {
     if (zone) syncPlaybackBox({ x: zone.x, y: zone.y, w: zone.w, h: zone.h });
   }, [device, step, playback, targets, locatePlaybackStep, syncPlaybackBox]);
 
+  // 真实屏幕画面（上传截图 / 安卓真机实时帧）：标注与反诈红框必须画在图片真实的内容矩形里，
+  // 坐标才与真机整屏像素 1:1 对应
+  const realShot = state.parentScreen === 'scenario' && state.sceneId === 'screenshot' && Boolean(state.screenshotUrl);
+
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    reportTap(pointerToPercent(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect()));
+    const base = event.currentTarget.getBoundingClientRect();
+    const rect = realShot ? shotContentRect(screenRef.current, base) : base;
+    reportTap(pointerToPercent(event.clientX, event.clientY, rect));
   };
 
   return (
@@ -112,12 +118,20 @@ export function ParentScreen({ mode }: ParentScreenProps) {
             redesigned={state.popupRedesigned}
             // 桌面端顶部栏已有「模拟 App 改版」开关，手机画面里不再重复；单机 / 移动端没有顶部栏时才保留
             onToggleRedesigned={native ? () => setPopupRedesigned(!state.popupRedesigned) : undefined}
+            overlay={
+              realShot ? (
+                <>
+                  <AnnotationLayer annotations={state.annotations} onRead={device ? readAloud : undefined} />
+                  {!playback && <FraudShield zones={targets} />}
+                </>
+              ) : undefined
+            }
           />
         )}
       </div>
-      <AnnotationLayer annotations={state.annotations} onRead={device ? readAloud : undefined} />
+      {!realShot && <AnnotationLayer annotations={state.annotations} onRead={device ? readAloud : undefined} />}
       {/* 回放期间提示层三合一：反诈大卡和文字气泡都交给顶部紧凑指引条，底下的真实画面保持干净、可直接点 */}
-      {!playback && <FraudShield zones={targets} />}
+      {!realShot && !playback && <FraudShield zones={targets} />}
       {tip && !playback && <TextTipBubble text={tip} top={36} onRead={device ? () => readAloud(tip) : undefined} />}
       <PlaybackOverlay mode={mode} native={native} />
       {state.toast && (

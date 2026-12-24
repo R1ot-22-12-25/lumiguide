@@ -60,6 +60,8 @@ export interface GuideState {
   speechOn: boolean;
   scene: SceneState;
   screenshotUrl: string | null;
+  /** 当前画面是不是安卓真机推来的实时屏幕共享（子女端据此隐藏模拟人像窗、显示真机状态胶囊） */
+  isLiveNativeStream: boolean;
   /** 反诈红灯拦截浮层 */
   fraud: FraudAlert | null;
   /** 子女端收到的紧急提醒 */
@@ -94,6 +96,8 @@ export interface AnnotationInput {
   /** 红框吸附到的元素 id 与名称：只用于指南步骤的兜底参考 */
   zoneId?: string | null;
   zoneLabel?: string | null;
+  /** 真机实时画面下：新框直接替换屏幕上的旧框，避免残留多个过期红框 */
+  replace?: boolean;
 }
 
 type Action =
@@ -101,7 +105,7 @@ type Action =
   | { type: 'selectScene'; sceneId: SceneId }
   | { type: 'setParentScreen'; parentScreen: ParentScreen }
   | { type: 'setCallState'; callState: CallState; at: number }
-  | { type: 'addAnnotation'; annotation: Annotation; sensitive: boolean; zoneId: string | null; zoneLabel: string | null }
+  | { type: 'addAnnotation'; annotation: Annotation; sensitive: boolean; zoneId: string | null; zoneLabel: string | null; replace: boolean }
   | { type: 'sendVoiceMessage'; message: string }
   | { type: 'removeAnnotation'; id: string }
   | { type: 'clearAnnotations' }
@@ -111,6 +115,8 @@ type Action =
   | { type: 'speak'; text: string; force: boolean }
   | { type: 'updateScene'; patch: Partial<SceneState> }
   | { type: 'uploadScreenshot'; url: string }
+  | { type: 'updateLiveFrame'; url: string }
+  | { type: 'endRemoteSession' }
   | { type: 'tick' }
   | { type: 'setFraud'; fraud: FraudAlert | null }
   | { type: 'dismissFraud' }
@@ -151,6 +157,7 @@ const initialState: GuideState = {
   speechOn: true,
   scene: initialSceneState(),
   screenshotUrl: null,
+  isLiveNativeStream: false,
   ...OVERLAY_IDLE,
   childAlerts: [],
   recorded: [],
@@ -230,6 +237,7 @@ function enterStep(state: GuideState, guide: SavedGuide, stepIndex: number): Gui
     tip: null,
     feedback: null,
     ...OVERLAY_IDLE,
+    isLiveNativeStream: false,
     playback: { guideId: guide.id, stepIndex, locating: true, targetZoneId: null, finished: false },
   };
 }
@@ -248,6 +256,7 @@ function reducer(state: GuideState, action: Action): GuideState {
         feedback: null,
         scene: initialSceneState(),
         ...OVERLAY_IDLE,
+        isLiveNativeStream: false,
         playback: null,
       };
     case 'setParentScreen':
@@ -258,6 +267,7 @@ function reducer(state: GuideState, action: Action): GuideState {
         tip: null,
         feedback: null,
         ...OVERLAY_IDLE,
+        isLiveNativeStream: false,
         playback: null,
       };
     case 'setCallState':
@@ -269,6 +279,7 @@ function reducer(state: GuideState, action: Action): GuideState {
           tip: null,
           feedback: null,
           ...OVERLAY_IDLE,
+          isLiveNativeStream: false,
           recorded: [],
           micOn: true,
           videoOn: true,
@@ -282,12 +293,13 @@ function reducer(state: GuideState, action: Action): GuideState {
       }
       return { ...state, callState: action.callState };
     case 'addAnnotation': {
-      const { annotation, sensitive, zoneId, zoneLabel } = action;
+      const { annotation, sensitive, zoneId, zoneLabel, replace } = action;
       // 密码、验证码这类敏感步骤不进指南，教程里不留敏感信息
       const record = !sensitive && !containsSensitiveWords(annotation.message);
       return spoken({
         ...state,
-        annotations: [...state.annotations, annotation],
+        // 真机实时画面下只保留最新一条红框：屏幕上不留过期的旧框
+        annotations: replace ? [annotation] : [...state.annotations, annotation],
         recorded: record ? [...state.recorded, toGuideStep(annotation, state, zoneId, zoneLabel)] : state.recorded,
         tip: null,
       }, annotation.message);
@@ -343,7 +355,36 @@ function reducer(state: GuideState, action: Action): GuideState {
         tip: null,
         feedback: null,
         ...OVERLAY_IDLE,
+        isLiveNativeStream: false,
         playback: null,
+      };
+    case 'updateLiveFrame':
+      // 安卓真机持续推来的实时画面帧：只换画面本身，子女刚画好的红框、通话状态与文字提示一律保留
+      return {
+        ...state,
+        screenshotUrl: action.url,
+        sceneId: 'screenshot',
+        parentScreen: 'scenario',
+        isLiveNativeStream: true,
+      };
+    case 'endRemoteSession':
+      // 父母端结束了屏幕共享（或连接断开）：隐私清屏，子女端立刻回到干净的待机界面，
+      // 绝不把父母的最后一帧真机画面与红框残留在屏幕上
+      return {
+        ...state,
+        callState: 'idle',
+        screenshotUrl: null,
+        annotations: [],
+        tip: null,
+        feedback: null,
+        ...OVERLAY_IDLE,
+        isLiveNativeStream: false,
+        recorded: [],
+        playback: null,
+        micOn: true,
+        videoOn: true,
+        speechOn: true,
+        callStartedAt: null,
       };
     case 'tick':
       return { ...state, scene: { ...state.scene, countdown: Math.max(0, state.scene.countdown - 1) } };
@@ -459,7 +500,8 @@ function buildFraud(risk: RiskResult, sceneId: SceneId, popupStep: PopupStep, no
     reason: risk.reason,
     answer: risk.answer,
     close: risk.close,
-    closeHint: sceneId === 'screenshot' ? '叉号可能在这里' : '点这里关闭',
+    // 只在 AI 明确给出关闭入口时才有红框；拿不准时不给长辈画一个「可能在这里」的假圈
+    closeHint: '点这里关闭',
     notified: false,
     createdAt: now,
   };
@@ -482,6 +524,10 @@ interface GuideContextValue {
   reportTap: (point: Point) => void;
   updateScene: (patch: Partial<SceneState>) => void;
   uploadScreenshot: (url: string) => void;
+  /** 安卓真机推来的实时画面帧：只更新画面，保留已有的标注、通话状态与提示 */
+  updateLiveFrame: (url: string) => void;
+  /** 父母端结束了屏幕共享：隐私清屏并回到待机界面 */
+  endRemoteSession: () => void;
   /** 实时协助中识别当前画面的诈骗风险，命中时盖上反诈红灯提醒 */
   guardScreen: (zones: Zone[]) => Promise<void>;
   dismissFraud: () => void;
@@ -575,6 +621,7 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       sensitive: Boolean(input.sensitive),
       zoneId: input.zoneId ?? null,
       zoneLabel: input.zoneLabel ?? null,
+      replace: Boolean(input.replace),
     });
   }, []);
   const sendVoiceMessage = useCallback((message: string) => dispatch({ type: 'sendVoiceMessage', message }), []);
@@ -583,6 +630,8 @@ export function GuideProvider({ children }: { children: ReactNode }) {
   const readAloud = useCallback((text: string) => dispatch({ type: 'speak', text, force: true }), []);
   const updateScene = useCallback((patch: Partial<SceneState>) => dispatch({ type: 'updateScene', patch }), []);
   const uploadScreenshot = useCallback((url: string) => dispatch({ type: 'uploadScreenshot', url }), []);
+  const updateLiveFrame = useCallback((url: string) => dispatch({ type: 'updateLiveFrame', url }), []);
+  const endRemoteSession = useCallback(() => dispatch({ type: 'endRemoteSession' }), []);
   const dismissFraud = useCallback(() => dispatch({ type: 'dismissFraud' }), []);
   const dismissChildAlert = useCallback((id: string) => dispatch({ type: 'dismissChildAlert', id }), []);
   const syncPlaybackBox = useCallback((rect: PercentRect) => dispatch({ type: 'syncPlaybackBox', rect }), []);
@@ -725,6 +774,8 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       reportTap,
       updateScene,
       uploadScreenshot,
+      updateLiveFrame,
+      endRemoteSession,
       guardScreen,
       dismissFraud,
       notifyChild,
@@ -756,6 +807,8 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       reportTap,
       updateScene,
       uploadScreenshot,
+      updateLiveFrame,
+      endRemoteSession,
       guardScreen,
       dismissFraud,
       notifyChild,

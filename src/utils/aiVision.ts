@@ -12,7 +12,8 @@ import type {
 /**
  * AI 语义指南与反诈判断。
  * 1. 配好接口时调用兼容 OpenAI Chat Completions 的视觉模型；
- * 2. 没配、请求超时或失败时，平滑降级到本地语义规则（零配置兜底），绝不白屏报错。
+ * 2. 定位与提炼在没配、请求超时或失败时，平滑降级到本地语义规则（零配置兜底），绝不白屏报错；
+ * 3. 反诈的本地脚本只服务内置演示场景：真实屏幕画面没有可靠依据时保持静默，绝不靠颜色面积瞎猜挡屏。
  */
 
 export interface AiConfig {
@@ -378,7 +379,12 @@ function parseRisk(raw: unknown): Omit<RiskResult, 'source'> | null {
   };
 }
 
-async function localRisk(request: RiskRequest): Promise<RiskResult> {
+/**
+ * 本地反诈脚本只服务内置的「场景 B 模拟弹窗」演示。
+ * 真实屏幕画面（安卓真机实时帧、用户上传的真实截图）没有可靠的本地依据：
+ * 没配视觉 AI 或 AI 无法确认时一律保持静默，绝不靠颜色面积瞎猜弹窗挡住界面。
+ */
+function localRisk(request: RiskRequest): RiskResult {
   const { sceneId, scene, zones } = request;
   if (sceneId === 'popup') {
     if (scene.popupStep === 'claim') {
@@ -398,98 +404,11 @@ async function localRisk(request: RiskRequest): Promise<RiskResult> {
       );
     }
   }
-  if (sceneId === 'screenshot') return analyzeScreenshot(request.image);
   return { risk: 'none', reason: '', answer: '', close: null, source: 'local' };
 }
 
 function scam(answer: string, close: AiTarget | null, reason: string): RiskResult {
   return { risk: 'scam', reason, answer, close, source: 'local' };
-}
-
-/* 上传截图没有文字可读，本地模式用像素特征粗筛：画面中央出现大块红橙色按钮，多半是“中奖/领取”类诱导弹窗 */
-async function analyzeScreenshot(image: string | null): Promise<RiskResult> {
-  const region = image ? await scanHotRegion(image) : null;
-  if (region && isPopupLike(region)) {
-    return scam(
-      '先别点！画面中央有红橙色的“领取/中奖”样式按钮，很像诈骗弹窗，找右上角的叉号关掉，找不到就按手机返回键。',
-      { rect: { x: 84, y: 12, w: 11, h: 7 } },
-      '演示模式粗筛：画面中央有大面积红橙色诱导按钮',
-    );
-  }
-  return { risk: 'none', reason: '', answer: '', close: null, source: 'local' };
-}
-
-interface HotRegion {
-  rect: PercentRect;
-  /** 红橙色像素占比 */
-  ratio: number;
-}
-
-/** 把截图缩到 96 像素宽后统计红橙色像素，得到主要色块的包围盒 */
-function scanHotRegion(dataUrl: string): Promise<HotRegion | null> {
-  return new Promise((resolve) => {
-    const image = new Image();
-    image.onerror = () => resolve(null);
-    image.onload = () => {
-      const width = 96;
-      const height = Math.max(1, Math.round((image.height / image.width) * width));
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        resolve(null);
-        return;
-      }
-      ctx.drawImage(image, 0, 0, width, height);
-      const { data } = ctx.getImageData(0, 0, width, height);
-      const rows = new Array<number>(height).fill(0);
-      const cols = new Array<number>(width).fill(0);
-      let count = 0;
-      for (let y = 0; y < height; y += 1) {
-        for (let x = 0; x < width; x += 1) {
-          const i = (y * width + x) * 4;
-          if (!isHot(data[i], data[i + 1], data[i + 2])) continue;
-          count += 1;
-          rows[y] += 1;
-          cols[x] += 1;
-        }
-      }
-      if (count === 0) {
-        resolve(null);
-        return;
-      }
-      // 忽略零散的红色文字：只认成片出现的行和列
-      const hotRows = rows.flatMap((n, y) => (n >= width * 0.15 ? [y] : []));
-      const hotCols = cols.flatMap((n, x) => (n >= 2 ? [x] : []));
-      if (hotRows.length === 0 || hotCols.length === 0) {
-        resolve(null);
-        return;
-      }
-      const top = hotRows[0];
-      const left = hotCols[0];
-      resolve({
-        ratio: count / (width * height),
-        rect: {
-          x: (left / width) * 100,
-          y: (top / height) * 100,
-          w: ((hotCols[hotCols.length - 1] - left + 1) / width) * 100,
-          h: ((hotRows[hotRows.length - 1] - top + 1) / height) * 100,
-        },
-      });
-    };
-    image.src = dataUrl;
-  });
-}
-
-function isHot(r: number, g: number, b: number): boolean {
-  return r >= 200 && b <= 120 && r - b >= 100 && g <= 175;
-}
-
-/** 居中、成片、又不是整屏铺满的色块才当成诱导弹窗，避开顶部导航条和底部购买栏 */
-function isPopupLike({ rect, ratio }: HotRegion): boolean {
-  const centerY = rect.y + rect.h / 2;
-  return ratio >= 0.02 && rect.w <= 92 && centerY >= 25 && centerY <= 80 && (rect.w * rect.h) / 10000 <= 0.45;
 }
 
 /* ───────────── 大模型调用与公共工具 ───────────── */

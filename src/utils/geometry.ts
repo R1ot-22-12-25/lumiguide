@@ -11,6 +11,16 @@ export function pointerToPercent(clientX: number, clientY: number, rect: DOMRect
   };
 }
 
+/**
+ * 真实屏幕画面（sceneId === 'screenshot'）专用：
+ * 标注坐标必须以图片实际绘制的内容矩形为基准（扣掉 object-contain 的黑边留白），
+ * 这样子女端画的红框才能与安卓真机的整屏像素 1:1 对应。量不到内容矩形时退回容器矩形。
+ */
+export function shotContentRect(root: HTMLElement | null, fallback: DOMRect): DOMRect {
+  const rect = root?.querySelector<HTMLElement>('[data-shot-content]')?.getBoundingClientRect();
+  return rect && rect.width > 0 && rect.height > 0 ? rect : fallback;
+}
+
 export function containsPoint(rect: PercentRect, point: Point, tolerance = 0): boolean {
   return (
     point.x >= rect.x - tolerance &&
